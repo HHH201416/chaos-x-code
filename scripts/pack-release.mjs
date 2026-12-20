@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
-const VERSION = "0.1.1";
+const VERSION = "0.1.2";
 const GITHUB_OWNER_DEFAULT = "HHH201416";
 const SETUP_NAME = `ChaosXCode_Setup_v${VERSION}.exe`;
 const ZIP_NAME = "ChaosXCode-windows-x64.zip";

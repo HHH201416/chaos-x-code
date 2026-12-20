@@ -82,13 +82,19 @@ function ProviderCard({ p }: { p: ProviderSummary }) {
   }, [p.baseUrl, p.defaultModel, p.priority, p.customModels]);
 
   const meta = statusMeta(p.status);
-  const badge = PROVIDER_BADGE[p.id] || { letter: p.name[0], grad: "linear-gradient(145deg,#3b82f6,#1e40af)" };
+  const isBuiltin = p.keySource === "builtin";
+  const badge =
+    p.id === "deepseek" && isBuiltin
+      ? { letter: "AI", grad: "linear-gradient(145deg,#6366f1,#4338ca)" }
+      : PROVIDER_BADGE[p.id] || { letter: p.name[0], grad: "linear-gradient(145deg,#3b82f6,#1e40af)" };
   const keyLabel = p.hasKey
     ? p.keySource === "vault"
       ? "已配置（加密 vault）"
       : p.keySource === "env"
         ? "已配置（环境变量 / .env）"
-        : "已配置"
+        : isBuiltin
+          ? "已内置（免配置）"
+          : "已配置"
     : "未配置";
 
   const save = async () => {
@@ -204,7 +210,13 @@ function ProviderCard({ p }: { p: ProviderSummary }) {
                   className="input mono !py-1.5 !pr-8 !text-[11.5px]"
                   value={keyInput}
                   onChange={(e) => setKeyInput(e.target.value)}
-                  placeholder={p.hasKey ? "输入新密钥可覆盖（不回显旧值）" : "粘贴 API Key（仅提交给后端）"}
+                  placeholder={
+                    isBuiltin
+                      ? "已启用内置 API；输入自己的 Key 可覆盖"
+                      : p.hasKey
+                        ? "输入新密钥可覆盖（不回显旧值）"
+                        : "粘贴 API Key（仅提交给后端）"
+                  }
                   autoComplete="off"
                   spellCheck={false}
                 />
@@ -212,15 +224,17 @@ function ProviderCard({ p }: { p: ProviderSummary }) {
                   {showKey ? <EyeOff size={13} /> : <Eye size={13} />}
                 </button>
               </div>
-              {p.hasKey && (
-                <button type="button" className="btn btn-ghost btn-xs !h-[30px] hover:!text-[#fca5a5]" title="清除已保存的密钥" onClick={() => void clearVaultKey(p.id)}>
+              {p.keySource === "vault" && (
+                <button type="button" className="btn btn-ghost btn-xs !h-[30px] hover:!text-[#fca5a5]" title="清除已保存的密钥（清除后回到内置默认 API，如有）" onClick={() => void clearVaultKey(p.id)}>
                   <Trash2 size={12.5} />
                   清除
                 </button>
               )}
             </div>
             <div className="mt-1.5 text-[10.5px] leading-snug text-[var(--text-faint)]">
-              密钥通过 Rust 后端 AES-256-GCM 加密后写入 .chaos/vault，界面与日志永不回显明文。
+              {isBuiltin
+                ? "当前使用应用内置默认 API，开箱即用；填写自己的 Key 后由后端 AES-256-GCM 加密写入 .chaos/vault 并覆盖内置通道，界面与日志永不回显明文。"
+                : "密钥通过 Rust 后端 AES-256-GCM 加密后写入 .chaos/vault，界面与日志永不回显明文；未填写时使用内置默认 API（如有）。"}
             </div>
           </div>
 

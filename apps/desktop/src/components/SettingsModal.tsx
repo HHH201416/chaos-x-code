@@ -164,7 +164,15 @@ export function SettingsModal() {
               <span className="text-[12px] font-medium text-[var(--text-main)]">API Key</span>
               <span className={`ml-auto flex items-center gap-1 text-[11.5px] ${p.hasKey ? "text-[#86efac]" : "text-[var(--text-faint)]"}`}>
                 {p.hasKey && <CheckCircle2 size={12.5} />}
-                {p.hasKey ? (p.keySource === "vault" ? "已配置（加密 vault）" : "已配置（环境变量 / .env）") : "未配置"}
+                {p.hasKey
+                  ? p.keySource === "vault"
+                    ? "已配置（加密 vault）"
+                    : p.keySource === "env"
+                      ? "已配置（环境变量 / .env）"
+                      : p.keySource === "builtin"
+                        ? "已内置（免配置）"
+                        : "已配置"
+                  : "未配置"}
               </span>
             </div>
             <div className="flex items-center gap-2">
@@ -177,7 +185,13 @@ export function SettingsModal() {
                   onKeyDown={(e) => {
                     if (e.key === "Enter") void saveKey();
                   }}
-                  placeholder={p.hasKey ? "输入新密钥可覆盖（不回显旧值）" : "粘贴 API Key…"}
+                  placeholder={
+                    p.keySource === "builtin"
+                      ? "已启用内置 API；输入自己的 Key 可覆盖"
+                      : p.hasKey
+                        ? "输入新密钥可覆盖（不回显旧值）"
+                        : "粘贴 API Key…"
+                  }
                   autoComplete="off"
                   spellCheck={false}
                 />
@@ -185,11 +199,11 @@ export function SettingsModal() {
                   {show ? <EyeOff size={14} /> : <Eye size={14} />}
                 </button>
               </div>
-              {p.hasKey && (
+              {p.keySource === "vault" && (
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm hover:!text-[#fca5a5]"
-                  title="清除已保存的密钥"
+                  title="清除已保存的密钥（清除后回到内置默认 API，如有）"
                   onClick={() => void clearVaultKey(p.id)}
                 >
                   <Trash2 size={13.5} />
@@ -202,7 +216,9 @@ export function SettingsModal() {
                 {busy ? <span className="h-3 w-3 rounded-full border-2 border-white/40 border-t-white spin" /> : <KeyRound size={13.5} />}
                 加密保存密钥
               </button>
-              <span className="text-[10.5px] leading-snug text-[var(--text-faint)]">AES-256-GCM · .chaos/vault · 不写入日志与构建产物</span>
+              <span className="text-[10.5px] leading-snug text-[var(--text-faint)]">
+                {p.keySource === "builtin" ? "可选：不填则使用内置默认 API（开箱即用）" : "AES-256-GCM · .chaos/vault · 不写入日志与构建产物"}
+              </span>
             </div>
           </div>
         </div>

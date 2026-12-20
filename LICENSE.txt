@@ -1,4 +1,4 @@
-Chaos X Code v0.1.1
+Chaos X Code v0.1.2
 Copyright (c) 2026 Chaos X Code
 
 MIT License

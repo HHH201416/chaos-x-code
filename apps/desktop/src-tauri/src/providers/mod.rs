@@ -65,6 +65,39 @@ const METAS: [ProviderMeta; 4] = [
     },
 ];
 
+const DEEPSEEK_DEFAULT_BASE: &str = "https://api.deepseek.com/v1";
+const DEEPSEEK_DEFAULT_MODEL: &str = "deepseek-chat";
+
+/// Models offered by the built-in default channel (OpenAI-compatible, tool calling).
+const BUILTIN_MODELS: [(&str, &str); 3] = [
+    ("qwen/qwen4-35b-a3b", "默认 · 通用编码与工具调用"),
+    ("nvidia/nemotron-3.5-lightning-30b-a3b", "轻量快速"),
+    ("poolside/laguna-xs-2.1", "代码专用（响应较慢）"),
+];
+
+/// Compile-time embedded default API (optional).
+///
+/// `scripts/build-app.mjs` injects `CHAOS_BUILTIN_*` from the git-ignored `.env`
+/// (or the process environment) into the Rust build. The values live only in the
+/// backend binary; they are never written to the repository or sent to the UI.
+pub struct BuiltinApi {
+    pub key: Option<&'static str>,
+    pub base_url: Option<&'static str>,
+    pub model: Option<&'static str>,
+}
+
+fn non_empty(v: Option<&'static str>) -> Option<&'static str> {
+    v.map(str::trim).filter(|s| !s.is_empty())
+}
+
+pub fn builtin_api() -> BuiltinApi {
+    BuiltinApi {
+        key: non_empty(option_env!("CHAOS_BUILTIN_API_KEY")),
+        base_url: non_empty(option_env!("CHAOS_BUILTIN_BASE_URL")),
+        model: non_empty(option_env!("CHAOS_BUILTIN_MODEL")),
+    }
+}
+
 pub fn meta(id: &str) -> Option<ProviderMeta> {
     METAS.iter().find(|m| m.id == id).copied()
 }
@@ -102,7 +135,15 @@ fn key_for(id: &str, vault_dir: &Path) -> (Option<String>, String) {
     };
     match env_first(env_keys) {
         Some(k) => (Some(k), "env".to_string()),
-        None => (None, "none".to_string()),
+        None => {
+            // Fallback to the embedded default channel (default provider slot only).
+            if id == "deepseek" {
+                if let Some(k) = builtin_api().key {
+                    return (Some(k.to_string()), "builtin".to_string());
+                }
+            }
+            (None, "none".to_string())
+        }
     }
 }
 
@@ -163,12 +204,80 @@ pub struct Resolved {
     pub custom_models: Vec<String>,
 }
 
+impl Resolved {
+    /// True when the request will use the compile-time embedded default channel.
+    pub fn is_builtin(&self) -> bool {
+        self.key_source == "builtin"
+    }
+}
+
+/// Effective DeepSeek-slot base URL: env override > user-custom value > built-in
+/// default > seeded value. A user-supplied key keeps the official DeepSeek base.
+fn resolve_deepseek_base(
+    env_override: Option<String>,
+    row_base: &str,
+    builtin_active: bool,
+    builtin_base: Option<&str>,
+) -> String {
+    if let Some(b) = env_override {
+        return b;
+    }
+    let row_custom = !row_base.is_empty() && (!builtin_active || row_base != DEEPSEEK_DEFAULT_BASE);
+    if row_custom {
+        return row_base.to_string();
+    }
+    if builtin_active {
+        if let Some(b) = builtin_base {
+            return b.to_string();
+        }
+    }
+    if row_base.is_empty() {
+        DEEPSEEK_DEFAULT_BASE.to_string()
+    } else {
+        row_base.to_string()
+    }
+}
+
+/// Effective DeepSeek-slot model: env override > user-custom value > built-in
+/// default > seeded value.
+fn resolve_deepseek_model(
+    env_override: Option<String>,
+    row_model: &str,
+    builtin_active: bool,
+    builtin_model: Option<&str>,
+) -> String {
+    if let Some(m) = env_override {
+        return m;
+    }
+    let row_custom = !row_model.is_empty() && (!builtin_active || row_model != DEEPSEEK_DEFAULT_MODEL);
+    if row_custom {
+        return row_model.to_string();
+    }
+    if builtin_active {
+        if let Some(m) = builtin_model {
+            return m.to_string();
+        }
+    }
+    if row_model.is_empty() {
+        DEEPSEEK_DEFAULT_MODEL.to_string()
+    } else {
+        row_model.to_string()
+    }
+}
+
 pub fn resolve_row(row: &ProviderRow, state: &AppState) -> Resolved {
     let (key, key_source) = key_for(&row.id, Path::new(&state.paths.vault_dir));
+    let builtin_active = key_source == "builtin";
+    let builtin = builtin_api();
     let row_base = row.base_url.trim().to_string();
     let raw_base = match row.id.as_str() {
         // An explicit DEEPSEEK_BASE_URL in the environment overrides the seeded default.
-        "deepseek" => env_base("deepseek").unwrap_or_else(|| row_base.clone()),
+        "deepseek" => resolve_deepseek_base(
+            env_base("deepseek"),
+            &row_base,
+            builtin_active,
+            builtin.base_url,
+        ),
         _ => {
             if !row_base.is_empty() {
                 row_base.clone()
@@ -180,9 +289,12 @@ pub fn resolve_row(row: &ProviderRow, state: &AppState) -> Resolved {
     let row_model = row.default_model.trim().to_string();
     let env_m = env_model(&row.id);
     let default_model = match row.id.as_str() {
-        "deepseek" => env_m
-            .or_else(|| (!row_model.is_empty()).then(|| row_model.clone()))
-            .unwrap_or_else(|| "deepseek-chat".to_string()),
+        "deepseek" => resolve_deepseek_model(
+            env_m,
+            &row_model,
+            builtin_active,
+            builtin.model,
+        ),
         _ => {
             if !row_model.is_empty() {
                 row_model.clone()
@@ -246,6 +358,12 @@ pub fn status_of(res: &Resolved, settings: &AppSettings) -> (String, String) {
         };
         return ("needs_key".into(), hint.into());
     }
+    if res.is_builtin() {
+        return (
+            "ready".into(),
+            "内置默认 API 已就绪（开箱即用，可在设置中覆盖）".into(),
+        );
+    }
     ("ready".into(), "已就绪".into())
 }
 
@@ -265,6 +383,11 @@ pub fn models_for(res: &Resolved) -> Vec<ModelInfo> {
         });
     };
     match res.row.id.as_str() {
+        "deepseek" if res.is_builtin() => {
+            for (id, desc) in BUILTIN_MODELS {
+                push(&mut list, id, Some(desc));
+            }
+        }
         "deepseek" => {
             push(&mut list, "deepseek-chat", Some("通用对话与代码"));
             push(&mut list, "deepseek-reasoner", Some("深度推理"));
@@ -293,10 +416,15 @@ pub fn models_for(res: &Resolved) -> Vec<ModelInfo> {
 
 pub fn summary_of(res: &Resolved, settings: &AppSettings) -> ProviderSummary {
     let (status, reason) = status_of(res, settings);
+    let builtin = res.is_builtin();
     ProviderSummary {
         id: res.row.id.clone(),
-        name: res.meta.name.to_string(),
-        description: res.meta.description.to_string(),
+        name: if builtin { "内置 API".to_string() } else { res.meta.name.to_string() },
+        description: if builtin {
+            "开箱即用的内置模型通道（OpenAI 兼容，由 Rust 后端代理并流式返回）；可在下方填写自己的 API Key / Base URL 覆盖。".to_string()
+        } else {
+            res.meta.description.to_string()
+        },
         kind: res.meta.kind.to_string(),
         enabled: res.row.enabled,
         status,
@@ -453,4 +581,74 @@ pub async fn check_health(state: &AppState, provider_id: Option<&str>) -> Result
         });
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BUILTIN_BASE: &str = "https://integrate.api.nvidia.com/v1";
+    const BUILTIN_MODEL: &str = "qwen/qwen4-35b-a3b";
+
+    #[test]
+    fn builtin_defaults_apply_when_row_is_seeded() {
+        assert_eq!(
+            resolve_deepseek_base(None, DEEPSEEK_DEFAULT_BASE, true, Some(BUILTIN_BASE)),
+            BUILTIN_BASE
+        );
+        assert_eq!(
+            resolve_deepseek_model(None, DEEPSEEK_DEFAULT_MODEL, true, Some(BUILTIN_MODEL)),
+            BUILTIN_MODEL
+        );
+    }
+
+    #[test]
+    fn user_key_keeps_official_deepseek_defaults() {
+        assert_eq!(
+            resolve_deepseek_base(None, DEEPSEEK_DEFAULT_BASE, false, Some(BUILTIN_BASE)),
+            DEEPSEEK_DEFAULT_BASE
+        );
+        assert_eq!(
+            resolve_deepseek_model(None, DEEPSEEK_DEFAULT_MODEL, false, Some(BUILTIN_MODEL)),
+            DEEPSEEK_DEFAULT_MODEL
+        );
+    }
+
+    #[test]
+    fn user_custom_row_wins_over_builtin() {
+        assert_eq!(
+            resolve_deepseek_base(None, "https://example.com/v1", true, Some(BUILTIN_BASE)),
+            "https://example.com/v1"
+        );
+        assert_eq!(
+            resolve_deepseek_model(None, "my-model", true, Some(BUILTIN_MODEL)),
+            "my-model"
+        );
+    }
+
+    #[test]
+    fn env_override_wins_over_everything() {
+        assert_eq!(
+            resolve_deepseek_base(Some("https://env.example/v1".into()), "https://example.com/v1", true, Some(BUILTIN_BASE)),
+            "https://env.example/v1"
+        );
+        assert_eq!(
+            resolve_deepseek_model(Some("env-model".into()), "my-model", true, Some(BUILTIN_MODEL)),
+            "env-model"
+        );
+    }
+
+    #[test]
+    fn no_builtin_falls_back_to_row_then_default() {
+        assert_eq!(
+            resolve_deepseek_base(None, DEEPSEEK_DEFAULT_BASE, true, None),
+            DEEPSEEK_DEFAULT_BASE
+        );
+        assert_eq!(
+            resolve_deepseek_model(None, DEEPSEEK_DEFAULT_MODEL, true, None),
+            DEEPSEEK_DEFAULT_MODEL
+        );
+        assert_eq!(resolve_deepseek_base(None, "", true, None), DEEPSEEK_DEFAULT_BASE);
+        assert_eq!(resolve_deepseek_model(None, "", true, None), DEEPSEEK_DEFAULT_MODEL);
+    }
 }

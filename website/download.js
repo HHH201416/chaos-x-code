@@ -35,15 +35,15 @@
    *   minWindows: string
    * }} */
   const CHAOS_RELEASE = {
-    version: "0.1.1",
-    setupName: "ChaosXCode_Setup_v0.1.1.exe",
+    version: "0.1.2",
+    setupName: "ChaosXCode_Setup_v0.1.2.exe",
     zipName: "ChaosXCode-windows-x64.zip",
     // 文件大小（字节）。打包后回填；数字会自动格式化为 MB。
-    setupSize: 4963162,
-    zipSize: 5323862,
+    setupSize: 4965644,
+    zipSize: 5326633,
     // 文件 SHA-256（64 位十六进制）。打包后回填，供用户下载后核对。
-    setupSha256: "c6d6d510fc9dc1fe7988ac4a0424059e1eed765c75cbb4953f06411e6f897a28",
-    zipSha256: "526887eb508e2e655de762afe21e27a635fa2bb999c146d110bf8f786df8372d",
+    setupSha256: "7cb729bc5e54c33469ab053a389dda29e3c28f959394cc79b4dd90f300f03fb9",
+    zipSha256: "b16452917a88a5cef481c3002da369e5361b2921500fe599b0d2868632da29c0",
     // 主下载地址（建议腾讯云 COS 公共读直链或 EdgeOne 静态资源域名）。
     setupUrl: "",
     zipUrl: "",

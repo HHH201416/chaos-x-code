@@ -212,7 +212,7 @@ async function runCheck(args, release, colors) {
   );
   console.log(
     "  DeepSeek 密钥   : " +
-      (keyInfo.value ? colors.green("已配置") + "（来源 " + keyInfo.source + "，值不回显）" : colors.yellow("未配置（agent 模式需要；桌面端可在设置页填写）"))
+      (keyInfo.value ? colors.green("已配置") + "（来源 " + keyInfo.source + "，值不回显）" : colors.yellow("未配置（CLI agent 模式需要；桌面端 v0.1.2+ 内置默认 API，可免配置使用）"))
   );
   console.log("  agent 模式      : 可用（跨平台，需要上述密钥）");
 

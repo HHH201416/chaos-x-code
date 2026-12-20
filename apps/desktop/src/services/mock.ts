@@ -67,27 +67,35 @@ const state = {
 };
 
 function providers(): ProviderSummary[] {
-  const configured = state.vault.deepseek;
+  const userKey = !!state.vault.deepseek;
   return [
     {
       id: "deepseek",
-      name: "DeepSeek",
-      description: "直连 DeepSeek 官方 API，由 Rust 后端代理并流式返回。",
+      name: userKey ? "DeepSeek" : "内置 API",
+      description: userKey
+        ? "直连 DeepSeek 官方 API，由 Rust 后端代理并流式返回。"
+        : "开箱即用的内置模型通道（OpenAI 兼容，由 Rust 后端代理并流式返回）；可在下方填写自己的 API Key / Base URL 覆盖。",
       kind: "http",
       enabled: true,
-      status: configured ? "ready" : "needs_key",
-      reason: configured ? "已就绪" : "未配置 DeepSeek API Key",
+      status: "ready",
+      reason: userKey ? "已就绪" : "内置默认 API 已就绪（开箱即用，可在设置中覆盖）",
       priority: 1,
-      baseUrl: "https://api.deepseek.com/v1",
-      defaultModel: "deepseek-chat",
+      baseUrl: userKey ? "https://api.deepseek.com/v1" : "https://integrate.api.nvidia.com/v1",
+      defaultModel: userKey ? "deepseek-chat" : "qwen/qwen4-35b-a3b",
       customModels: [],
-      models: [
-        { id: "deepseek-chat", label: "deepseek-chat", providerId: "deepseek", description: "通用对话与代码" },
-        { id: "deepseek-reasoner", label: "deepseek-reasoner", providerId: "deepseek", description: "深度推理" },
-      ],
+      models: userKey
+        ? [
+            { id: "deepseek-chat", label: "deepseek-chat", providerId: "deepseek", description: "通用对话与代码" },
+            { id: "deepseek-reasoner", label: "deepseek-reasoner", providerId: "deepseek", description: "深度推理" },
+          ]
+        : [
+            { id: "qwen/qwen4-35b-a3b", label: "qwen/qwen4-35b-a3b", providerId: "deepseek", description: "默认 · 通用编码与工具调用" },
+            { id: "nvidia/nemotron-3.5-lightning-30b-a3b", label: "nvidia/nemotron-3.5-lightning-30b-a3b", providerId: "deepseek", description: "轻量快速" },
+            { id: "poolside/laguna-xs-2.1", label: "poolside/laguna-xs-2.1", providerId: "deepseek", description: "代码专用（响应较慢）" },
+          ],
       needsKey: true,
-      hasKey: configured,
-      keySource: configured ? "vault" : "none",
+      hasKey: true,
+      keySource: userKey ? "vault" : "builtin",
       riskNotice: null,
     },
     {
@@ -287,8 +295,11 @@ export const mockApi = {
           p.status = "disabled";
           p.reason = "已禁用（在设置中启用后可用）";
         } else if (p.id === "deepseek") {
-          p.status = state.vault.deepseek ? "ready" : "needs_key";
-          p.reason = state.vault.deepseek ? "已就绪" : "未配置 DeepSeek API Key";
+          p.status = "ready";
+          p.reason = state.vault.deepseek ? "已就绪" : "内置默认 API 已就绪（开箱即用，可在设置中覆盖）";
+          p.name = state.vault.deepseek ? "DeepSeek" : "内置 API";
+          p.hasKey = true;
+          p.keySource = state.vault.deepseek ? "vault" : "builtin";
         } else if (p.id === "codex") {
           p.status = "needs_key";
           p.reason = "请先在设置中填写 Codex / OpenAI 兼容 Key";
@@ -302,15 +313,16 @@ export const mockApi = {
     return list;
   },
   async vaultStatus(): Promise<VaultStatus[]> {
-    return [{ providerId: "deepseek", configured: !!state.vault.deepseek, source: state.vault.deepseek ? "vault" : "none" }];
+    // The preview always simulates the embedded default channel being available.
+    return [{ providerId: "deepseek", configured: true, source: state.vault.deepseek ? "vault" : "builtin" }];
   },
   async vaultSet(providerId: string, secret: string): Promise<VaultStatus> {
     state.vault[providerId] = secret.trim().length > 0;
-    return { providerId, configured: state.vault[providerId], source: state.vault[providerId] ? "vault" : "none" };
+    return { providerId, configured: true, source: state.vault[providerId] ? "vault" : "builtin" };
   },
   async vaultDelete(providerId: string): Promise<VaultStatus> {
     state.vault[providerId] = false;
-    return { providerId, configured: false, source: "none" };
+    return { providerId, configured: true, source: "builtin" };
   },
   async providerChatStream(args: ProviderChatArgs, onChunk: (c: { delta: string; reasoning?: string }) => void): Promise<ChatDone> {
     const last = args.messages[args.messages.length - 1] as { role: string; content: string };
@@ -604,17 +616,17 @@ export const mockApi = {
     return 0;
   },
   async appInfo(): Promise<{ version: string; platform: string; chaosRoot: string }> {
-    return { version: "0.1.1", platform: "windows-x64", chaosRoot: "C:\\Users\\Andy\\.chaos" };
+    return { version: "0.1.2", platform: "windows-x64", chaosRoot: "C:\\Users\\Andy\\.chaos" };
   },
   async updateCheck(): Promise<UpdateInfo> {
     return {
-      currentVersion: "0.1.1",
-      latestVersion: "0.1.1",
+      currentVersion: "0.1.2",
+      latestVersion: "0.1.2",
       hasUpdate: false,
-      releaseName: "Chaos X Code v0.1.1",
-      releaseTag: "v0.1.1",
+      releaseName: "Chaos X Code v0.1.2",
+      releaseTag: "v0.1.2",
       releaseNotes: "（预览模式）更新检查通过 Rust 后端请求 GitHub Releases API。",
-      releaseUrl: "https://github.com/HHH201416/chaos-x-code/releases/tag/v0.1.1",
+      releaseUrl: "https://github.com/HHH201416/chaos-x-code/releases/tag/v0.1.2",
       publishedAt: new Date().toISOString(),
       assets: [],
       checkedAt: new Date().toISOString(),

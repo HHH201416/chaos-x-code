@@ -635,7 +635,7 @@ export const useApp = create<AppState>((set, get) => {
   return {
     ready: false,
     previewMode: !api.isDesktop,
-    appVersion: "0.1.1",
+    appVersion: "0.1.2",
     chaosPaths: null,
 
     providers: [],
@@ -724,7 +724,7 @@ export const useApp = create<AppState>((set, get) => {
           }
         }
         const model = prov ? (prov.models.some((m) => m.id === settings.defaultModel) ? settings.defaultModel : prov.defaultModel || prov.models[0]?.id || "") : "";
-        const info = await api.appInfo().catch(() => ({ version: "0.1.1", platform: "windows-x64", chaosRoot: paths.root }));
+        const info = await api.appInfo().catch(() => ({ version: "0.1.2", platform: "windows-x64", chaosRoot: paths.root }));
 
         set({
           chaosPaths: paths,
@@ -738,7 +738,7 @@ export const useApp = create<AppState>((set, get) => {
           tasks,
           checkpoints,
           approvals: approvals.filter((a) => a.status === "pending" || a.status === "approved"),
-          appVersion: info.version || "0.1.1",
+          appVersion: info.version || "0.1.2",
           ready: true,
         });
 

@@ -28,7 +28,7 @@ export interface ProviderSummary {
   models: ModelInfo[];
   needsKey: boolean;
   hasKey: boolean;
-  keySource: "vault" | "env" | "none";
+  keySource: "vault" | "env" | "builtin" | "none";
   riskNotice: string | null;
 }
 
@@ -44,7 +44,7 @@ export interface ProviderHealth {
 export interface VaultStatus {
   providerId: string;
   configured: boolean;
-  source: "vault" | "env" | "none";
+  source: "vault" | "env" | "builtin" | "none";
 }
 
 export interface ChaosPaths {

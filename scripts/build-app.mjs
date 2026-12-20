@@ -28,6 +28,54 @@ const tauriDir = path.join(desktopDir, "src-tauri");
 const args = process.argv.slice(2);
 const skipFrontend = args.includes("--skip-frontend");
 
+/** 解析根目录 git-ignored 的 `.env`（仅 KEY=VALUE，不展开变量，不打印内容）。 */
+function loadDotEnv() {
+  const file = path.join(ROOT, ".env");
+  const out = {};
+  if (!fs.existsSync(file)) return out;
+  for (const raw of fs.readFileSync(file, "utf8").split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    const eq = line.indexOf("=");
+    if (eq <= 0) continue;
+    const key = line.slice(0, eq).trim();
+    let val = line.slice(eq + 1).trim();
+    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+      val = val.slice(1, -1);
+    }
+    out[key] = val;
+  }
+  return out;
+}
+
+/**
+ * 内置默认 API（编译期注入 Rust 后端，用于“免配置开箱即用”）：
+ * 优先读取进程环境变量 CHAOS_BUILTIN_*，其次读取 `.env` 中的 CHAOS_BUILTIN_*。
+ * 真实凭据只进入编译产物，不写入源码、日志或仓库。
+ */
+function withBuiltinApi(env) {
+  const dotenv = loadDotEnv();
+  const pick = (name) => {
+    const v = (process.env[name] ?? "").trim() || (dotenv[name] ?? "").trim();
+    if (v) env[name] = v;
+  };
+  pick("CHAOS_BUILTIN_API_KEY");
+  pick("CHAOS_BUILTIN_BASE_URL");
+  pick("CHAOS_BUILTIN_MODEL");
+  if (env.CHAOS_BUILTIN_API_KEY) {
+    console.log(
+      "  内置默认 API：已注入（Base URL=" +
+        (env.CHAOS_BUILTIN_BASE_URL || "默认") +
+        "，模型=" +
+        (env.CHAOS_BUILTIN_MODEL || "默认") +
+        "，Key=已提供）"
+    );
+  } else {
+    console.log("  内置默认 API：未提供 CHAOS_BUILTIN_API_KEY（发布版将需要用户自行配置 Key）");
+  }
+  return env;
+}
+
 function fail(msg) {
   console.error("✗ " + msg);
   process.exit(1);
@@ -94,9 +142,12 @@ function main() {
   const assets = fs.existsSync(assetsDir) ? fs.readdirSync(assetsDir) : [];
   if (!assets.some((f) => f.endsWith(".js"))) fail("dist/assets 中没有 JS 产物，请重新构建前端");
 
+  step("准备内置默认 API 配置（如提供）并检查工具链");
+  const cargoEnv = withBuiltinApi(buildEnv());
+
   step("编译 Rust 发布版（cargo build --release --features custom-protocol）");
   const cargo = process.env.CARGO || "cargo";
-  run(cargo, ["build", "--release", "--features", "custom-protocol"], { cwd: tauriDir, env: buildEnv() });
+  run(cargo, ["build", "--release", "--features", "custom-protocol"], { cwd: tauriDir, env: cargoEnv });
 
   const exePath = path.join(tauriDir, "target", "release", "chaos-x-code.exe");
   if (!fs.existsSync(exePath)) fail("未生成发布版主程序：" + exePath);

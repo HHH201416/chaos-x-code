@@ -202,7 +202,7 @@ export function TopBar() {
         <button
           type="button"
           onClick={() => setSettingsModal(true)}
-          title={anyReady ? "Provider 与密钥状态：已配置" : "Provider 与密钥状态：未配置，点击配置"}
+          title={anyReady ? "Provider 与 API 状态：已就绪（内置或已配置）" : "Provider 与 API 状态：待配置，点击配置"}
           className="ml-0.5 flex h-[32px] items-center gap-2 rounded-[10px] border px-2.5 transition-colors hover:border-[var(--border-strong)] hover:bg-white/[0.05]"
           style={{
             borderColor: anyReady ? "rgba(34,197,94,0.28)" : "rgba(245,158,11,0.32)",
@@ -211,7 +211,7 @@ export function TopBar() {
         >
           <KeyRound size={14} className={anyReady ? "text-[#86efac]" : "text-[#fcd34d]"} />
           <span className={`h-[6px] w-[6px] rounded-full ${anyReady ? "bg-[var(--success)]" : "bg-[var(--warning)]"}`} />
-          <span className="text-[12px] font-medium text-[var(--text-main)] whitespace-nowrap">{anyReady ? "密钥已配置" : "密钥未配置"}</span>
+          <span className="text-[12px] font-medium text-[var(--text-main)] whitespace-nowrap">{anyReady ? "API 已就绪" : "API 待配置"}</span>
           {waiting && <span className="h-[6px] w-[6px] rounded-full bg-[var(--warning)] dot-pulse" />}
         </button>
       </div>
