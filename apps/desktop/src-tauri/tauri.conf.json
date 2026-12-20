@@ -1,0 +1,54 @@
+{
+  "productName": "Chaos X Code",
+  "version": "0.1.1",
+  "identifier": "com.chaosxcode.app",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://127.0.0.1:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Chaos X Code",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 1120,
+        "minHeight": 700,
+        "center": true,
+        "resizable": true,
+        "theme": "Dark",
+        "backgroundColor": "#0B0F17"
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"],
+    "publisher": "Chaos X Code",
+    "copyright": "© 2026 Chaos X Code",
+    "licenseFile": "../../../LICENSE.txt",
+    "category": "DeveloperTool",
+    "shortDescription": "Windows desktop AI coding workbench and local coding agent",
+    "longDescription": "Chaos X Code is a Windows desktop AI coding workbench and local coding agent: chat with providers through a Rust backend, inspect workspace files, review every change in a Diff viewer, approve commands, and roll back safely.",
+    "windows": {
+      "webviewInstallMode": {
+        "type": "embedBootstrapper"
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["SimpChinese", "English"],
+        "displayLanguageSelector": false,
+        "installerIcon": "icons/icon.ico",
+        "headerImage": "../branding/installer-header.bmp",
+        "sidebarImage": "../branding/installer-sidebar.bmp"
+      }
+    }
+  }
+}

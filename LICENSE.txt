@@ -1,0 +1,47 @@
+Chaos X Code v0.1.1
+Copyright (c) 2026 Chaos X Code
+
+MIT License
+-----------
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+隐私与数据说明 / Privacy & Data Notice
+=====================================
+
+1. 本地优先：Chaos X Code 是本地桌面应用。项目文件、会话记录、工具调用、
+   审批记录、检查点、审计日志与任务队列全部保存在本机：
+     - 全局配置：%USERPROFILE%\.chaos\
+     - 项目配置：<工作区>\.chaos\project.json
+2. 模型请求：当你主动发起对话时，应用后端会把对话内容与必要的工具结果
+   发送给你在设置中选择的模型服务（例如 DeepSeek 官方 API：
+   https://api.deepseek.com）。请求由 Rust 后端直接发出，不经过任何第三方
+   中间服务器，也不包含本机其他文件。
+3. 密钥保存：你在设置页填写的 API Key 仅保存在本机加密 vault 中
+   （AES-256-GCM，主密钥存于 %USERPROFILE%\.chaos\vault\master.key）。
+   密钥不会写入日志、不会发送到前端页面，也不会被上传。
+4. 第三方桥接：DSH 与 WorkBuddy 为可选的本地/第三方桥接适配器，默认禁用。
+   WorkBuddy 桥接属于非官方集成，启用前必须在设置页明确确认风险；你可随时
+   一键禁用并回退到 DeepSeek。
+5. 遥测：本软件不包含任何统计、埋点或远程遥测。
+6. 卸载：卸载程序默认保留 %USERPROFILE%\.chaos\ 目录；你可以在卸载时选择
+   是否一并删除该目录（其中的密钥与会话将不可恢复）。
+
+本文件同时作为安装向导中的许可与隐私页展示。

@@ -1,0 +1,499 @@
+import { useEffect, useState } from "react";
+import {
+  Activity,
+  ChevronDown,
+  Database,
+  Download,
+  Eye,
+  EyeOff,
+  ExternalLink,
+  FolderOpen,
+  KeyRound,
+  ListChecks,
+  RefreshCw,
+  Save,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  TriangleAlert,
+  Wrench,
+} from "lucide-react";
+import { useApp } from "../stores/useApp";
+import { api } from "../services/api";
+import type { ProviderSummary } from "../services/types";
+import { statusMeta } from "./ProviderSelector";
+import { formatTime } from "../services/format";
+
+function Switch({ checked, onChange, disabled, title }: { checked: boolean; onChange: (v: boolean) => void; disabled?: boolean; title?: string }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      title={title}
+      disabled={disabled}
+      onClick={(e) => {
+        e.stopPropagation();
+        onChange(!checked);
+      }}
+      className="relative h-[20px] w-[36px] flex-shrink-0 rounded-full transition-colors duration-200 disabled:cursor-not-allowed disabled:opacity-40"
+      style={{
+        background: checked ? "linear-gradient(135deg,#4f8dff,#3b82f6)" : "rgba(255,255,255,0.1)",
+        boxShadow: checked ? "0 0 0 3px rgba(59,130,246,0.16)" : "inset 0 0 0 1px rgba(255,255,255,0.08)",
+      }}
+    >
+      <span
+        className="absolute top-[3px] h-[14px] w-[14px] rounded-full bg-white shadow-sm transition-all duration-200"
+        style={{ left: checked ? 19 : 3 }}
+      />
+    </button>
+  );
+}
+
+const PROVIDER_BADGE: Record<string, { letter: string; grad: string }> = {
+  deepseek: { letter: "D", grad: "linear-gradient(145deg,#3b82f6,#1d4ed8)" },
+  codex: { letter: "C", grad: "linear-gradient(145deg,#10b981,#047857)" },
+  dsh: { letter: "S", grad: "linear-gradient(145deg,#8b5cf6,#5b21b6)" },
+  workbuddy: { letter: "W", grad: "linear-gradient(145deg,#f59e0b,#b45309)" },
+};
+
+function ProviderCard({ p }: { p: ProviderSummary }) {
+  const saveProviderPatch = useApp((s) => s.saveProviderPatch);
+  const setVaultKey = useApp((s) => s.setVaultKey);
+  const clearVaultKey = useApp((s) => s.clearVaultKey);
+  const checkHealth = useApp((s) => s.checkHealth);
+  const settings = useApp((s) => s.settings);
+  const updateSettings = useApp((s) => s.updateSettings);
+  const [open, setOpen] = useState(p.id === "deepseek");
+  const [baseUrl, setBaseUrl] = useState(p.baseUrl);
+  const [defaultModel, setDefaultModel] = useState(p.defaultModel);
+  const [customModels, setCustomModels] = useState(p.customModels.join(", "));
+  const [priority, setPriority] = useState(String(p.priority));
+  const [keyInput, setKeyInput] = useState("");
+  const [showKey, setShowKey] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [checking, setChecking] = useState(false);
+
+  useEffect(() => {
+    setBaseUrl(p.baseUrl);
+    setDefaultModel(p.defaultModel);
+    setCustomModels(p.customModels.join(", "));
+    setPriority(String(p.priority));
+  }, [p.baseUrl, p.defaultModel, p.priority, p.customModels]);
+
+  const meta = statusMeta(p.status);
+  const badge = PROVIDER_BADGE[p.id] || { letter: p.name[0], grad: "linear-gradient(145deg,#3b82f6,#1e40af)" };
+  const keyLabel = p.hasKey
+    ? p.keySource === "vault"
+      ? "已配置（加密 vault）"
+      : p.keySource === "env"
+        ? "已配置（环境变量 / .env）"
+        : "已配置"
+    : "未配置";
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      await saveProviderPatch({
+        id: p.id,
+        priority: Number(priority) || p.priority,
+        baseUrl: baseUrl.trim(),
+        defaultModel: defaultModel.trim(),
+        customModels: customModels
+          .split(/[,\n]/)
+          .map((s) => s.trim())
+          .filter(Boolean),
+      });
+      if (keyInput.trim()) {
+        await setVaultKey(p.id, keyInput.trim());
+        setKeyInput("");
+        setShowKey(false);
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const runCheck = async () => {
+    setChecking(true);
+    try {
+      await checkHealth(p.id);
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  return (
+    <div className="card overflow-hidden" style={{ borderColor: p.status === "ready" ? "rgba(59,130,246,0.22)" : "var(--border)" }}>
+      <div className="flex items-center gap-2.5 px-2.5 py-2.5">
+        <span className="flex h-[30px] w-[30px] flex-shrink-0 items-center justify-center rounded-[9px] text-[13px] font-bold text-white" style={{ background: badge.grad, boxShadow: "inset 0 1px 0 rgba(255,255,255,0.25)" }}>
+          {badge.letter}
+        </span>
+        <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setOpen((v) => !v)}>
+          <span className="flex items-center gap-1.5">
+            <span className="text-[12.5px] font-semibold text-[var(--text-main)]">{p.name}</span>
+            <span className={`chip !h-[18px] !px-1.5 !text-[10px] ${meta.chip || "!text-[var(--text-faint)]"}`}>
+              <span className={`dot !h-[5px] !w-[5px] ${meta.dot || "bg-white/25"}`} />
+              {meta.text}
+            </span>
+          </span>
+          <span className="mono mt-0.5 block truncate text-[10.5px] text-[var(--text-faint)]">{p.defaultModel || p.kind}</span>
+        </button>
+        <Switch checked={p.enabled} onChange={(v) => void saveProviderPatch({ id: p.id, enabled: v })} title={p.enabled ? "点击禁用该 Provider" : "点击启用该 Provider"} />
+        <button type="button" className="icon-btn !h-7 !w-7" title={open ? "收起配置" : "展开配置"} onClick={() => setOpen((v) => !v)}>
+          <ChevronDown size={15} className={`transition-transform duration-150 ${open ? "rotate-180" : ""}`} />
+        </button>
+      </div>
+
+      {open && (
+        <div className="anim-fade border-t border-[var(--border)] px-2.5 pb-2.5 pt-2">
+          <p className="mb-2 text-[11.5px] leading-relaxed text-[var(--text-sub)]">{p.description}</p>
+          {p.status !== "ready" && p.reason && (
+            <div className="mb-2 flex items-start gap-1.5 rounded-[9px] px-2.5 py-2 text-[11.5px] leading-snug" style={{ background: "var(--warning-soft)", border: "1px solid rgba(245,158,11,0.24)", color: "#fde68a" }}>
+              <TriangleAlert size={13} className="mt-[1px] flex-shrink-0 text-[#fcd34d]" />
+              <span>{p.reason}</span>
+            </div>
+          )}
+          {p.riskNotice && (
+            <div className="mb-2 flex items-start gap-1.5 rounded-[9px] px-2.5 py-2 text-[11.5px] leading-snug" style={{ background: "rgba(239,68,68,0.08)", border: "1px solid rgba(239,68,68,0.25)", color: "#fca5a5" }}>
+              <TriangleAlert size={13} className="mt-[1px] flex-shrink-0" />
+              <span>{p.riskNotice}</span>
+            </div>
+          )}
+          {p.id === "workbuddy" && (
+            <label className="mb-2 flex cursor-pointer items-start gap-2 rounded-[9px] border border-[var(--border)] bg-white/[0.025] px-2.5 py-2 text-[11.5px] leading-snug text-[var(--text-sub)]">
+              <input
+                type="checkbox"
+                className="mt-[3px] accent-[var(--accent)]"
+                checked={settings.workbuddyConsent}
+                onChange={(e) => void updateSettings({ workbuddyConsent: e.target.checked })}
+              />
+              <span>我已知晓风险并授权桥接 WorkBuddy（可随时关闭，关闭后立即禁用）</span>
+            </label>
+          )}
+
+          <div className="grid grid-cols-2 gap-2">
+            <label className="col-span-2 block">
+              <span className="mb-1 block text-[11px] text-[var(--text-sub)]">{p.id === "dsh" || p.id === "workbuddy" ? "本地桥接 Base URL" : "Base URL"}</span>
+              <input className="input mono !text-[11.5px]" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder={p.id === "deepseek" ? "https://api.deepseek.com/v1" : "https://… 或 http://127.0.0.1:…/v1"} spellCheck={false} />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-[11px] text-[var(--text-sub)]">默认模型</span>
+              <input className="input mono !text-[11.5px]" value={defaultModel} onChange={(e) => setDefaultModel(e.target.value)} placeholder="例如 deepseek-chat" spellCheck={false} />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-[11px] text-[var(--text-sub)]">优先级（越小越优先）</span>
+              <input className="input mono !text-[11.5px]" value={priority} onChange={(e) => setPriority(e.target.value.replace(/[^0-9]/g, ""))} placeholder="1" inputMode="numeric" />
+            </label>
+            <label className="col-span-2 block">
+              <span className="mb-1 block text-[11px] text-[var(--text-sub)]">自定义模型（逗号分隔，追加到模型列表）</span>
+              <input className="input mono !text-[11.5px]" value={customModels} onChange={(e) => setCustomModels(e.target.value)} placeholder="例如 deepseek-coder, my-model" spellCheck={false} />
+            </label>
+          </div>
+
+          <div className="mt-2.5 rounded-[10px] border border-[var(--border)] bg-black/20 p-2">
+            <div className="mb-1.5 flex items-center gap-1.5">
+              <KeyRound size={13} className={p.hasKey ? "text-[#86efac]" : "text-[#fcd34d]"} />
+              <span className="text-[11.5px] font-medium text-[var(--text-main)]">API Key</span>
+              <span className={`ml-auto text-[11px] ${p.hasKey ? "text-[#86efac]" : "text-[var(--text-faint)]"}`}>{keyLabel}</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <div className="relative min-w-0 flex-1">
+                <input
+                  type={showKey ? "text" : "password"}
+                  className="input mono !py-1.5 !pr-8 !text-[11.5px]"
+                  value={keyInput}
+                  onChange={(e) => setKeyInput(e.target.value)}
+                  placeholder={p.hasKey ? "输入新密钥可覆盖（不回显旧值）" : "粘贴 API Key（仅提交给后端）"}
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                <button type="button" className="absolute right-1 top-1/2 -translate-y-1/2 rounded-md p-1 text-[var(--text-faint)] hover:text-[var(--text-main)]" title={showKey ? "隐藏输入" : "显示输入"} onClick={() => setShowKey((v) => !v)}>
+                  {showKey ? <EyeOff size={13} /> : <Eye size={13} />}
+                </button>
+              </div>
+              {p.hasKey && (
+                <button type="button" className="btn btn-ghost btn-xs !h-[30px] hover:!text-[#fca5a5]" title="清除已保存的密钥" onClick={() => void clearVaultKey(p.id)}>
+                  <Trash2 size={12.5} />
+                  清除
+                </button>
+              )}
+            </div>
+            <div className="mt-1.5 text-[10.5px] leading-snug text-[var(--text-faint)]">
+              密钥通过 Rust 后端 AES-256-GCM 加密后写入 .chaos/vault，界面与日志永不回显明文。
+            </div>
+          </div>
+
+          <div className="mt-2.5 flex items-center gap-2">
+            <button type="button" className="btn btn-primary btn-sm flex-1" disabled={saving} onClick={() => void save()}>
+              {saving ? <span className="h-3 w-3 rounded-full border-2 border-white/40 border-t-white spin" /> : <Save size={13.5} />}
+              保存配置{keyInput.trim() ? "与密钥" : ""}
+            </button>
+            <button type="button" className="btn btn-sm" disabled={checking} onClick={() => void runCheck()} title="执行健康检查">
+              <Activity size={13.5} className={checking ? "spin" : ""} />
+              健康检查
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function SettingsPanel() {
+  const providers = useApp((s) => s.providers);
+  const settings = useApp((s) => s.settings);
+  const updateSettings = useApp((s) => s.updateSettings);
+  const exportLogs = useApp((s) => s.exportLogs);
+  const clearCache = useApp((s) => s.clearCache);
+  const audits = useApp((s) => s.audits);
+  const refreshAudits = useApp((s) => s.refreshAudits);
+  const chaosPaths = useApp((s) => s.chaosPaths);
+  const toast = useApp((s) => s.toast);
+  const appVersion = useApp((s) => s.appVersion);
+  const updateInfo = useApp((s) => s.updateInfo);
+  const updateChecking = useApp((s) => s.updateChecking);
+  const updateError = useApp((s) => s.updateError);
+  const checkUpdate = useApp((s) => s.checkUpdate);
+  const setUpdateModalOpen = useApp((s) => s.setUpdateModalOpen);
+  const openUpdateUrl = useApp((s) => s.openUpdateUrl);
+  const [whitelist, setWhitelist] = useState(settings.commandWhitelist.join("\n"));
+  const [showAudits, setShowAudits] = useState(false);
+
+  useEffect(() => {
+    setWhitelist(settings.commandWhitelist.join("\n"));
+  }, [settings.commandWhitelist]);
+
+  const saveWhitelist = async () => {
+    const list = whitelist
+      .split("\n")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    await updateSettings({ commandWhitelist: list });
+    toast("success", "命令白名单已保存", `共 ${list.length} 条前缀规则`);
+  };
+
+  const openChaos = async (which: string) => {
+    try {
+      await api.chaosOpenDir(which);
+    } catch (e) {
+      toast("error", "无法打开目录", String(e));
+    }
+  };
+
+  return (
+    <div className="scroll min-h-0 flex-1 overflow-y-auto px-3 py-3">
+      {/* Providers */}
+      <div className="mb-2 flex items-center gap-2">
+        <Sparkles size={13.5} className="text-[var(--accent-bright)]" />
+        <span className="section-label">Provider 配置</span>
+        <span className="ml-auto text-[10.5px] text-[var(--text-faint)]">密钥仅写入后端 vault</span>
+      </div>
+      <div className="space-y-2">
+        {[...providers]
+          .sort((a, b) => a.priority - b.priority)
+          .map((p) => (
+            <ProviderCard key={p.id} p={p} />
+          ))}
+      </div>
+
+      {/* Mode & security */}
+      <div className="mb-2 mt-4 flex items-center gap-2">
+        <ShieldCheck size={13.5} className="text-[#86efac]" />
+        <span className="section-label">模式与安全</span>
+      </div>
+      <div className="card p-2.5">
+        <div className="mb-1.5 text-[11.5px] font-medium text-[var(--text-main)]">审批模式</div>
+        <div className="seg w-full">
+          {(
+            [
+              { v: "approval", label: "审批", hint: "写入与命令需人工批准" },
+              { v: "read-only", label: "只读", hint: "禁止一切写入与命令" },
+              { v: "auto", label: "自动", hint: "自动批准并记录审计" },
+            ] as const
+          ).map((o) => (
+            <button key={o.v} type="button" title={o.hint} className={`seg-item flex-1 justify-center ${settings.approvalMode === o.v ? "active" : ""}`} onClick={() => void updateSettings({ approvalMode: o.v })}>
+              {o.label}
+            </button>
+          ))}
+        </div>
+        <div className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-faint)]">
+          {settings.approvalMode === "approval"
+            ? "Agent 模式：只读工具自动执行；写入文件、修改文件与运行命令必须经你批准，批准前展示 Diff 或命令全文。"
+            : settings.approvalMode === "read-only"
+              ? "只读模式：仅允许读取、搜索与查看 Git；任何写入或命令调用都会被拒绝。"
+              : "自动模式：工具调用自动批准执行，无需逐次确认；每次操作都会写入审计日志并保留检查点供回滚。"}
+        </div>
+
+        <div className="my-2.5 h-px bg-[var(--border)]" />
+
+        <div className="flex items-start gap-2">
+          <ShieldCheck size={15} className="mt-0.5 flex-shrink-0 text-[#86efac]" />
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <span className="text-[11.5px] font-medium text-[var(--text-main)]">工作区沙箱限制</span>
+              <span className="chip chip-success !h-[18px] !px-1.5 !text-[10px]">强制启用</span>
+            </div>
+            <div className="mt-1 text-[11px] leading-relaxed text-[var(--text-faint)]">
+              所有文件读写与命令工作目录均限定在当前工作区内；后端校验路径规范化结果，拒绝 ../ 越界、符号链接逃逸与工作区外绝对路径。
+            </div>
+          </div>
+        </div>
+
+        <div className="my-2.5 h-px bg-[var(--border)]" />
+
+        <div className="mb-1.5 flex items-center gap-1.5">
+          <ListChecks size={13.5} className="text-[var(--accent-bright)]" />
+          <span className="text-[11.5px] font-medium text-[var(--text-main)]">命令白名单</span>
+          <span className="ml-auto text-[10.5px] text-[var(--text-faint)]">每行一条前缀</span>
+        </div>
+        <textarea className="textarea mono !text-[11.5px]" rows={5} value={whitelist} onChange={(e) => setWhitelist(e.target.value)} spellCheck={false} placeholder={"git status\ngit diff\nnpm run"} />
+        <div className="mt-1.5 flex items-center gap-2">
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => void saveWhitelist()}>
+            <Save size={13.5} />
+            保存白名单
+          </button>
+          <span className="text-[10.5px] leading-snug text-[var(--text-faint)]">匹配前缀的命令在审批模式下自动批准执行（仍记录审计日志）</span>
+        </div>
+      </div>
+
+      {/* Maintenance */}
+      <div className="mb-2 mt-4 flex items-center gap-2">
+        <Wrench size={13.5} className="text-[#fcd34d]" />
+        <span className="section-label">数据与维护</span>
+      </div>
+      <div className="card p-2.5">
+        <div className="mb-2 rounded-[9px] border border-[var(--border)] bg-black/25 px-2.5 py-2">
+          <div className="mb-1 flex items-center gap-1.5 text-[11px] text-[var(--text-sub)]">
+            <Database size={12.5} />
+            .chaos 配置目录
+          </div>
+          <div className="mono selectable break-all text-[11px] leading-relaxed text-[var(--text-main)]">{chaosPaths?.root || "加载中…"}</div>
+          {chaosPaths && (
+            <div className="mt-1 text-[10.5px] text-[var(--text-faint)]">
+              config.json · providers.json · projects.json · vault/ · logs/ · sessions/ · cache/
+            </div>
+          )}
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <button type="button" className="btn btn-sm" onClick={() => void openChaos("root")}>
+            <FolderOpen size={13.5} />
+            打开 .chaos 目录
+          </button>
+          <button type="button" className="btn btn-sm" onClick={() => void openChaos("vault")}>
+            <KeyRound size={13.5} />
+            打开 vault 目录
+          </button>
+          <button type="button" className="btn btn-sm" onClick={() => void exportLogs()}>
+            <Download size={13.5} />
+            导出脱敏日志
+          </button>
+          <button type="button" className="btn btn-sm" onClick={() => void clearCache()}>
+            <Trash2 size={13.5} />
+            清理缓存
+          </button>
+        </div>
+
+        <div className="my-2.5 h-px bg-[var(--border)]" />
+        <button
+          type="button"
+          className="flex w-full items-center gap-1.5 text-left text-[11.5px] font-medium text-[var(--text-main)]"
+          onClick={() => {
+            const next = !showAudits;
+            setShowAudits(next);
+            if (next) void refreshAudits();
+          }}
+        >
+          <ShieldCheck size={13.5} className="text-[var(--accent-bright)]" />
+          审计日志
+          <span className="chip !h-[18px] !px-1.5 !text-[10px]">{audits.length}</span>
+          <span className="ml-auto flex items-center gap-1 text-[10.5px] font-normal text-[var(--text-faint)]">
+            {showAudits ? "收起" : "展开"}
+            <RefreshCw size={11.5} className={showAudits ? "spin-slow" : ""} />
+          </span>
+        </button>
+        {showAudits && (
+          <div className="scroll anim-fade mt-2 max-h-[190px] space-y-1 overflow-y-auto">
+            {audits.length === 0 && <div className="py-2 text-center text-[11px] text-[var(--text-faint)]">暂无审计记录</div>}
+            {audits.slice(0, 30).map((a) => (
+              <div key={a.id} className="rounded-[8px] border border-[var(--border)] bg-black/20 px-2 py-1.5 text-[10.5px]">
+                <div className="flex items-center gap-1.5">
+                  <span className="mono text-[#93c5fd]">{a.action}</span>
+                  <span className={`chip !h-[16px] !px-1 !text-[9.5px] ${a.result === "ok" || a.result === "approved" ? "chip-success" : a.result === "rejected" || a.result === "error" ? "chip-danger" : ""}`}>{a.result}</span>
+                  <span className="ml-auto text-[var(--text-faint)]">{formatTime(a.ts)}</span>
+                </div>
+                <div className="mono mt-0.5 truncate text-[var(--text-sub)]" title={a.target || ""}>
+                  {a.actor} → {a.target || "—"}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* About & updates */}
+      <div className="mb-2 mt-4 flex items-center gap-2">
+        <RefreshCw size={13.5} className="text-[var(--accent-bright)]" />
+        <span className="section-label">关于与更新</span>
+      </div>
+      <div className="card p-2.5">
+        <div className="flex items-center gap-2">
+          <span className="text-[12.5px] font-semibold text-[var(--text-main)]">
+            Chaos X Code <span className="mono text-[11.5px] font-normal text-[var(--text-sub)]">v{appVersion}</span>
+          </span>
+          {updateInfo?.hasUpdate ? (
+            <span className="chip chip-success !h-[18px] !px-1.5 !text-[10px]">可更新至 v{updateInfo.latestVersion}</span>
+          ) : updateInfo ? (
+            <span className="chip !h-[18px] !px-1.5 !text-[10px] !text-[#86efac]">已是最新</span>
+          ) : null}
+          <button
+            type="button"
+            className="btn btn-sm ml-auto"
+            disabled={updateChecking}
+            onClick={() => {
+              setUpdateModalOpen(true);
+              void checkUpdate({ silent: true });
+            }}
+            title="从 GitHub Releases 检查新版本"
+          >
+            <RefreshCw size={13} className={updateChecking ? "spin" : ""} />
+            {updateChecking ? "检查中…" : "检查更新"}
+          </button>
+        </div>
+        <div className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-faint)]">
+          通过 GitHub Releases 检查新版本（仓库 HHH201416/chaos-x-code）；请求由 Rust 后端发出，不上传任何本地数据。
+        </div>
+        {updateError && (
+          <div className="mt-1.5 flex items-start gap-1.5 rounded-[8px] px-2 py-1.5 text-[10.5px] leading-snug" style={{ background: "var(--warning-soft)", border: "1px solid rgba(245,158,11,0.24)", color: "#fde68a" }}>
+            <TriangleAlert size={12} className="mt-[1px] flex-shrink-0 text-[#fcd34d]" />
+            <span>上次检查失败：{updateError}</span>
+          </div>
+        )}
+        <div className="mt-2 grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => void openUpdateUrl("https://github.com/HHH201416/chaos-x-code/releases")}
+          >
+            <ExternalLink size={13} />
+            GitHub Releases
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => void openUpdateUrl("https://github.com/HHH201416/chaos-x-code")}
+          >
+            <ExternalLink size={13} />
+            项目仓库
+          </button>
+        </div>
+      </div>
+
+      {chaosPaths && (
+        <div className="mt-3 text-center text-[10.5px] text-[var(--text-faint)]">
+          会话数据库 chaos.db · v{appVersion} · 遥测默认关闭
+        </div>
+      )}
+    </div>
+  );
+}

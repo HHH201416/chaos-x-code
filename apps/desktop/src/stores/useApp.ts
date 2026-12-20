@@ -1,0 +1,1364 @@
+import { create } from "zustand";
+import { api } from "../services/api";
+import { AGENT_TOOLS, buildSystemPrompt, MUTATING_TOOLS } from "../services/tools";
+import type {
+  AppSettings,
+  Approval,
+  ApprovalMode,
+  AuditLog,
+  ChaosPaths,
+  ChatDone,
+  Checkpoint,
+  DirEntry,
+  FilePreview,
+  GitStatus,
+  Message,
+  ProviderPatch,
+  ProviderSummary,
+  Task,
+  TerminalApproval,
+  TerminalRun,
+  TerminalTab,
+  Thread,
+  ThreadToolCall,
+  Toast,
+  ToolCallRecord,
+  UpdateInfo,
+  VaultStatus,
+  WorkbenchTab,
+  WorkspaceInfo,
+} from "../services/types";
+
+const uid = () =>
+  typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : Math.random().toString(36).slice(2) + Date.now().toString(36);
+
+const now = () => new Date().toISOString();
+
+interface ActiveDiff {
+  key: string;
+  title: string;
+  path: string;
+  original: string;
+  modified: string;
+  approvalId?: string;
+  checkpointId?: string;
+  additions: number;
+  deletions: number;
+  kind: "file" | "git" | "checkpoint";
+}
+
+interface RunCtx {
+  threadId: string;
+  taskId: string | null;
+  requestId: string;
+  assistantMsgId: string;
+  content: string;
+  reasoning: string;
+  cancelled: boolean;
+  pendingApprovalIds: string[];
+}
+
+interface AppState {
+  ready: boolean;
+  previewMode: boolean;
+  appVersion: string;
+  chaosPaths: ChaosPaths | null;
+
+  // providers
+  providers: ProviderSummary[];
+  vault: Record<string, VaultStatus>;
+  selectedProviderId: string;
+  selectedModel: string;
+
+  // workspace
+  projects: WorkspaceInfo[];
+  workspace: WorkspaceInfo | null;
+  tree: Record<string, DirEntry[]>;
+  treeLoading: Record<string, boolean>;
+  expanded: Record<string, boolean>;
+
+  // conversations
+  threads: Thread[];
+  activeThreadId: string | null;
+  messages: Record<string, Message[]>;
+  runningThreads: Record<string, string | null>; // threadId -> requestId
+  waitingApprovals: Record<string, boolean>; // threadId -> waiting
+  tasks: Task[];
+
+  // agent artifacts
+  approvals: Approval[];
+  toolRecords: Record<string, ToolCallRecord>;
+  checkpoints: Checkpoint[];
+  audits: AuditLog[];
+
+  // workbench
+  activeTab: WorkbenchTab;
+  activeDiff: ActiveDiff | null;
+  preview: FilePreview | null;
+  git: GitStatus | null;
+  gitDiffText: string | null;
+  gitDiffLoading: boolean;
+
+  // terminal
+  terminals: TerminalTab[];
+  activeTerminalId: string | null;
+  terminalApprovals: TerminalApproval[];
+
+  // settings / ui
+  settings: AppSettings;
+  settingsModalOpen: boolean;
+  draft: string;
+  toasts: Toast[];
+  tokens: { prompt: number; completion: number };
+
+  // updates (GitHub Releases)
+  updateInfo: UpdateInfo | null;
+  updateChecking: boolean;
+  updateError: string | null;
+  updateModalOpen: boolean;
+
+  init: () => Promise<void>;
+  setDraft: (v: string) => void;
+  clearDiffView: () => void;
+  toast: (kind: Toast["kind"], title: string, message?: string) => void;
+  dismissToast: (id: string) => void;
+
+  refreshProviders: () => Promise<void>;
+  refreshVault: () => Promise<void>;
+  selectModel: (providerId: string, model: string) => Promise<void>;
+  updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
+  saveProviderPatch: (patch: ProviderPatch) => Promise<void>;
+  setVaultKey: (providerId: string, secret: string) => Promise<boolean>;
+  clearVaultKey: (providerId: string) => Promise<void>;
+  checkHealth: (providerId?: string) => Promise<void>;
+  setSettingsModal: (open: boolean) => void;
+
+  selectWorkspace: () => Promise<void>;
+  openWorkspacePath: (path: string) => Promise<void>;
+  loadDir: (path: string, force?: boolean) => Promise<void>;
+  toggleDir: (path: string) => Promise<void>;
+  refreshTree: () => Promise<void>;
+  openFile: (path: string) => Promise<void>;
+
+  newThread: () => Promise<string>;
+  selectThread: (id: string) => Promise<void>;
+  deleteThread: (id: string) => Promise<void>;
+  sendMessage: (text: string) => Promise<void>;
+  stopRun: (threadId?: string) => Promise<void>;
+  retryGeneration: (assistantMsgId: string) => Promise<void>;
+  decideApproval: (approvalId: string, decision: Approval["status"], modifiedArgs?: Record<string, unknown>) => Promise<void>;
+
+  setActiveTab: (tab: WorkbenchTab) => void;
+  showApprovalDiff: (approvalId: string) => void;
+  showCheckpoint: (checkpointId: string) => void;
+  showGitDiff: (path?: string) => Promise<void>;
+  rollbackCheckpoint: (checkpointId: string) => Promise<void>;
+  refreshGit: () => Promise<void>;
+  refreshCheckpoints: () => Promise<void>;
+
+  newTerminal: () => void;
+  closeTerminal: (id: string) => void;
+  setActiveTerminal: (id: string) => void;
+  terminalSubmit: (tabId: string, command: string) => Promise<void>;
+  decideTerminalApproval: (approvalId: string, decision: "approved" | "rejected" | "modified", command?: string) => Promise<void>;
+  cancelTerminalRun: (runId: string) => Promise<void>;
+
+  exportLogs: () => Promise<void>;
+  clearCache: () => Promise<void>;
+  refreshAudits: () => Promise<void>;
+
+  checkUpdate: (opts?: { silent?: boolean }) => Promise<UpdateInfo | null>;
+  setUpdateModalOpen: (open: boolean) => void;
+  openUpdateUrl: (url: string) => Promise<void>;
+}
+
+// Module-level coordination (not rendered)
+const runs = new Map<string, RunCtx>(); // requestId -> ctx
+const threadRun = new Map<string, RunCtx>(); // threadId -> ctx (active)
+const approvalWaiters = new Map<string, { threadId: string; resolve: (r: { decision: Approval["status"]; modifiedArgs?: Record<string, unknown> }) => void }>();
+
+function errMsg(e: unknown): string {
+  if (e instanceof Error) return e.message;
+  if (typeof e === "string") return e;
+  try {
+    return JSON.stringify(e);
+  } catch {
+    return String(e);
+  }
+}
+
+let terminalOutputBound = false;
+
+export const useApp = create<AppState>((set, get) => {
+  const defaultSettings: AppSettings = {
+    approvalMode: "approval",
+    commandWhitelist: ["git status", "git diff", "git log", "ls", "dir", "node -v", "npm -v"],
+    workspaceRestriction: true,
+    defaultProvider: "deepseek",
+    defaultModel: "deepseek-chat",
+    lastWorkspaceId: null,
+    workbuddyConsent: false,
+    networkHealthCheck: true,
+  };
+
+  const upsertApproval = (approval: Approval) => {
+    set((s) => {
+      const exists = s.approvals.some((a) => a.id === approval.id);
+      return { approvals: exists ? s.approvals.map((a) => (a.id === approval.id ? approval : a)) : [approval, ...s.approvals] };
+    });
+  };
+
+  const setRecord = (id: string, patch: Partial<ToolCallRecord>) => {
+    set((s) => {
+      const base: ToolCallRecord =
+        s.toolRecords[id] ||
+        {
+          id,
+          threadId: null,
+          name: "",
+          arguments: {},
+          status: "pending",
+          result: null,
+          error: null,
+          approvalId: null,
+          checkpointId: null,
+          createdAt: now(),
+          finishedAt: null,
+        };
+      return { toolRecords: { ...s.toolRecords, [id]: { ...base, ...patch } } };
+    });
+  };
+
+  const setTaskStatus = async (taskId: string | null, status: Task["status"]) => {
+    if (!taskId) return;
+    set((s) => ({ tasks: s.tasks.map((t) => (t.id === taskId ? { ...t, status, updatedAt: now() } : t)) }));
+    try {
+      const t = await api.taskUpdate({ id: taskId, status });
+      set((s) => ({ tasks: s.tasks.map((x) => (x.id === t.id ? t : x)) }));
+    } catch {
+      /* task might have been removed; ignore */
+    }
+  };
+
+  const updateThreadStatus = async (threadId: string, status: Thread["status"]) => {
+    set((s) => ({ threads: s.threads.map((t) => (t.id === threadId ? { ...t, status, updatedAt: now() } : t)) }));
+    try {
+      await api.threadUpdate({ id: threadId, status });
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const buildProviderMessages = (threadId: string): unknown[] => {
+    const s = get();
+    const msgs = s.messages[threadId] || [];
+    const sys = buildSystemPrompt({
+      workspacePath: s.workspace?.path || null,
+      mode: s.settings.approvalMode,
+      approvalMode: s.settings.approvalMode,
+      platform: "Windows x64",
+    });
+    const out: unknown[] = [{ role: "system", content: sys }];
+    for (const m of msgs) {
+      if (m.pending || m.error) continue;
+      if (m.role === "user") out.push({ role: "user", content: m.content });
+      else if (m.role === "assistant") {
+        if (m.toolCalls && m.toolCalls.length > 0) {
+          out.push({
+            role: "assistant",
+            content: m.content || "",
+            tool_calls: m.toolCalls.map((tc) => ({ id: tc.id, type: "function", function: { name: tc.function.name, arguments: tc.function.arguments } })),
+          });
+        } else if (m.content.trim()) {
+          out.push({ role: "assistant", content: m.content });
+        }
+      } else if (m.role === "tool") {
+        out.push({ role: "tool", tool_call_id: m.toolCallId || "", content: m.content });
+      }
+    }
+    return out;
+  };
+
+  const appendMessage = async (m: Partial<Message> & { threadId: string; role: Message["role"]; content: string }): Promise<Message> => {
+    const local: Message = {
+      id: m.id || uid(),
+      threadId: m.threadId,
+      role: m.role,
+      content: m.content,
+      reasoning: m.reasoning ?? null,
+      toolCalls: m.toolCalls ?? null,
+      toolCallId: m.toolCallId ?? null,
+      createdAt: m.createdAt || now(),
+      pending: m.pending,
+      error: m.error,
+    };
+    set((s) => ({ messages: { ...s.messages, [m.threadId]: [...(s.messages[m.threadId] || []), local] } }));
+    try {
+      const stored = await api.messageAppend({
+        id: local.id,
+        threadId: local.threadId,
+        role: local.role,
+        content: local.content,
+        reasoning: local.reasoning,
+        toolCalls: local.toolCalls,
+        toolCallId: local.toolCallId,
+      });
+      return stored;
+    } catch {
+      return local;
+    }
+  };
+
+  const patchMessage = async (threadId: string, id: string, patch: Partial<Message>) => {
+    set((s) => ({
+      messages: {
+        ...s.messages,
+        [threadId]: (s.messages[threadId] || []).map((m) => (m.id === id ? { ...m, ...patch } : m)),
+      },
+    }));
+    try {
+      await api.messageUpdate({
+        id,
+        threadId,
+        content: patch.content,
+        reasoning: patch.reasoning ?? undefined,
+        toolCalls: patch.toolCalls ?? undefined,
+        pending: patch.pending,
+        error: patch.error,
+      });
+    } catch {
+      /* local-only update */
+    }
+  };
+
+  const waitForApproval = (approvalId: string, threadId: string): Promise<{ decision: Approval["status"]; modifiedArgs?: Record<string, unknown> }> =>
+    new Promise((resolve) => {
+      approvalWaiters.set(approvalId, { threadId, resolve });
+      const ctx = threadRun.get(threadId);
+      if (ctx) ctx.pendingApprovalIds.push(approvalId);
+    });
+
+  const denyWaiter = (approvalId: string) => {
+    const w = approvalWaiters.get(approvalId);
+    if (w) {
+      approvalWaiters.delete(approvalId);
+      w.resolve({ decision: "rejected" });
+    }
+  };
+
+  const executeTool = async (args: {
+    threadId: string;
+    toolCallId: string;
+    name: string;
+    toolArgs: Record<string, unknown>;
+    approvalId?: string;
+  }): Promise<{ output: string; ok: boolean }> => {
+    setRecord(args.toolCallId, { status: "running", name: args.name, arguments: args.toolArgs, approvalId: args.approvalId ?? null, threadId: args.threadId });
+    let result;
+    try {
+      result = await api.toolExecute({
+        toolCallId: args.toolCallId,
+        threadId: args.threadId,
+        name: args.name,
+        args: args.toolArgs,
+        approvalId: args.approvalId,
+      });
+    } catch (e) {
+      result = { ok: false, output: "", error: errMsg(e), checkpointId: null, approvalId: args.approvalId ?? null };
+    }
+    setRecord(args.toolCallId, {
+      status: result.ok ? "ok" : "error",
+      result: result.ok ? result.output : null,
+      error: result.ok ? null : result.error || "执行失败",
+      checkpointId: result.checkpointId,
+      finishedAt: now(),
+    });
+    if (result.checkpointId) {
+      await get().refreshCheckpoints();
+      set((s) => (s.activeDiff ? { activeDiff: { ...s.activeDiff, checkpointId: result.checkpointId || undefined } } : {}));
+    }
+    if (args.name === "write_file" || args.name === "apply_patch" || args.name === "run_command" || args.name === "rollback") {
+      void get().refreshGit();
+      void get().refreshAudits();
+    }
+    const text = result.ok ? result.output || "(无输出)" : `错误：${result.error || "执行失败"}`;
+    return { output: text, ok: result.ok };
+  };
+
+  const handleToolCalls = async (ctx: RunCtx, toolCalls: ThreadToolCall[]) => {
+    const s = get();
+    const threadId = ctx.threadId;
+    for (const tc of toolCalls) {
+      if (ctx.cancelled) break;
+      const name = tc.function.name;
+      let toolArgs: Record<string, unknown> = {};
+      try {
+        toolArgs = tc.function.arguments ? JSON.parse(tc.function.arguments) : {};
+      } catch {
+        const msg = await appendMessage({ threadId, role: "tool", content: "工具参数不是合法 JSON，无法执行。", toolCallId: tc.id });
+        void msg;
+        setRecord(tc.id, { threadId, name, status: "error", error: "参数解析失败", arguments: {} });
+        continue;
+      }
+      setRecord(tc.id, { threadId, name, arguments: toolArgs, status: "pending", createdAt: now() });
+
+      const mutating = MUTATING_TOOLS.has(name);
+      if (!mutating) {
+        const r = await executeTool({ threadId, toolCallId: tc.id, name, toolArgs });
+        await appendMessage({ threadId, role: "tool", content: r.output, toolCallId: tc.id });
+        continue;
+      }
+
+      const mode = get().settings.approvalMode;
+      if (mode === "read-only") {
+        setRecord(tc.id, { status: "rejected", error: "只读模式已拒绝", finishedAt: now() });
+        await appendMessage({ threadId, role: "tool", content: "操作被拒绝：当前处于只读模式，禁止写入文件或执行命令。请先用只读工具分析并告知用户需要切换到 Agent 模式。", toolCallId: tc.id });
+        continue;
+      }
+
+      // Preview + approval record (backend decides auto-approval by mode / whitelist)
+      setRecord(tc.id, { status: "awaiting_approval" });
+      let preview;
+      try {
+        preview = await api.toolPreview({ toolCallId: tc.id, threadId, name, args: toolArgs });
+      } catch (e) {
+        setRecord(tc.id, { status: "error", error: errMsg(e), finishedAt: now() });
+        await appendMessage({ threadId, role: "tool", content: `审批创建失败：${errMsg(e)}`, toolCallId: tc.id });
+        continue;
+      }
+      const approval = preview.approval;
+      upsertApproval(approval);
+      let effectiveArgs = preview.effectiveArgs;
+      let approvalId: string | undefined = approval.id;
+
+      if (approval.kind !== "run_command" && approval.beforeContent !== null && approval.afterContent !== null) {
+        set({
+          activeDiff: {
+            key: approval.id,
+            title: approval.title,
+            path: approval.path || "",
+            original: approval.beforeContent,
+            modified: approval.afterContent,
+            approvalId: approval.id,
+            additions: approval.additions,
+            deletions: approval.deletions,
+            kind: "file",
+          },
+          activeTab: "diff",
+        });
+      }
+
+      if (approval.status === "pending") {
+        await updateThreadStatus(threadId, "waiting_approval");
+        await setTaskStatus(ctx.taskId, "waiting_approval");
+        set((st) => ({ waitingApprovals: { ...st.waitingApprovals, [threadId]: true } }));
+        const decision = await waitForApproval(approval.id, threadId);
+        set((st) => ({ waitingApprovals: { ...st.waitingApprovals, [threadId]: false } }));
+        await setTaskStatus(ctx.taskId, "running");
+        await updateThreadStatus(threadId, "running");
+        if (ctx.cancelled || decision.decision === "rejected") {
+          setRecord(tc.id, { status: "rejected", error: "用户拒绝", finishedAt: now() });
+          await appendMessage({
+            threadId,
+            role: "tool",
+            content: ctx.cancelled ? "操作已取消：用户停止了任务。" : "操作被拒绝：用户拒绝了该操作，未对工作区做任何修改。请调整方案或询问用户意见。",
+            toolCallId: tc.id,
+          });
+          continue;
+        }
+        if (decision.decision === "modified" && decision.modifiedArgs) {
+          effectiveArgs = { ...effectiveArgs, ...decision.modifiedArgs };
+        }
+      }
+
+      if (ctx.cancelled) {
+        setRecord(tc.id, { status: "rejected", error: "任务已取消", finishedAt: now() });
+        await appendMessage({ threadId, role: "tool", content: "操作已取消：用户停止了任务。", toolCallId: tc.id });
+        continue;
+      }
+
+      const r = await executeTool({ threadId, toolCallId: tc.id, name, toolArgs: effectiveArgs, approvalId });
+      approvalId = undefined;
+      await appendMessage({ threadId, role: "tool", content: r.output, toolCallId: tc.id });
+    }
+  };
+
+  const runLoop = async (threadId: string, taskId: string | null) => {
+    const state = get();
+    const providerId = state.selectedProviderId;
+    const model = state.selectedModel;
+    const maxIter = 8;
+    let finalStatus: Task["status"] = "completed";
+
+    for (let iter = 0; iter < maxIter; iter++) {
+      const cur = get();
+      const messages = buildProviderMessages(threadId);
+      const requestId = uid();
+      const assistantMsgId = uid();
+      await appendMessage({ id: assistantMsgId, threadId, role: "assistant", content: "", pending: true });
+      const ctx: RunCtx = {
+        threadId,
+        taskId,
+        requestId,
+        assistantMsgId,
+        content: "",
+        reasoning: "",
+        cancelled: false,
+        pendingApprovalIds: [],
+      };
+      runs.set(requestId, ctx);
+      threadRun.set(threadId, ctx);
+      set((s) => ({ runningThreads: { ...s.runningThreads, [threadId]: requestId }, waitingApprovals: { ...s.waitingApprovals, [threadId]: false } }));
+
+      let done: ChatDone | null = null;
+      try {
+        done = await api.providerChatStream({ requestId, providerId, model, messages, tools: AGENT_TOOLS }, (c) => {
+          ctx.content += c.delta || "";
+          ctx.reasoning += c.reasoning || "";
+          const threadIdLocal = ctx.threadId;
+          const msgId = ctx.assistantMsgId;
+          set((s) => ({
+            messages: {
+              ...s.messages,
+              [threadIdLocal]: (s.messages[threadIdLocal] || []).map((m) =>
+                m.id === msgId ? { ...m, content: ctx.content, reasoning: ctx.reasoning || null, pending: true } : m,
+              ),
+            },
+          }));
+        });
+      } catch (e) {
+        const cancelled = ctx.cancelled || errMsg(e) === "cancelled";
+        await patchMessage(threadId, assistantMsgId, {
+          content: ctx.content + (cancelled ? "\n\n*（已停止生成）*" : ctx.content ? `\n\n> 请求中断：${errMsg(e)}` : `请求失败：${errMsg(e)}`),
+          reasoning: ctx.reasoning || null,
+          pending: false,
+          error: !cancelled,
+        });
+        if (!cancelled) {
+          get().toast("error", "模型请求失败", errMsg(e));
+        }
+        runs.delete(requestId);
+        threadRun.delete(threadId);
+        set((s) => ({ runningThreads: { ...s.runningThreads, [threadId]: null } }));
+        finalStatus = cancelled ? "cancelled" : "failed";
+        await updateThreadStatus(threadId, cancelled ? "cancelled" : "failed");
+        await setTaskStatus(taskId, finalStatus);
+        return;
+      }
+
+      const tcList = done.toolCalls || [];
+      await patchMessage(threadId, assistantMsgId, {
+        content: done.content || ctx.content,
+        reasoning: done.reasoning || ctx.reasoning || null,
+        toolCalls: tcList.length
+          ? tcList.map((tc) => ({ id: tc.id, type: "function" as const, function: { name: tc.name, arguments: tc.arguments } }))
+          : null,
+        pending: false,
+      });
+      if (done.usage) {
+        set((s) => ({
+          tokens: { prompt: s.tokens.prompt + (done!.usage?.promptTokens || 0), completion: s.tokens.completion + (done!.usage?.completionTokens || 0) },
+        }));
+      }
+
+      if (tcList.length > 0 && !ctx.cancelled) {
+        runs.delete(requestId);
+        await handleToolCalls(ctx, tcList.map((tc) => ({ id: tc.id, type: "function" as const, function: { name: tc.name, arguments: tc.arguments } })));
+        threadRun.delete(threadId);
+        set((s) => ({ runningThreads: { ...s.runningThreads, [threadId]: null } }));
+        if (ctx.cancelled) {
+          finalStatus = "cancelled";
+          await updateThreadStatus(threadId, "cancelled");
+          await setTaskStatus(taskId, "cancelled");
+          return;
+        }
+        continue; // feed tool results back to the model
+      }
+
+      runs.delete(requestId);
+      threadRun.delete(threadId);
+      set((s) => ({ runningThreads: { ...s.runningThreads, [threadId]: null } }));
+      if (ctx.cancelled) {
+        finalStatus = "cancelled";
+        await updateThreadStatus(threadId, "cancelled");
+      } else {
+        finalStatus = "completed";
+        await updateThreadStatus(threadId, "completed");
+      }
+      await setTaskStatus(taskId, finalStatus);
+      return;
+    }
+    // Too many iterations
+    get().toast("warning", "已达到自动工具调用上限", "Agent 连续调用工具次数过多，已暂停。请检查任务或继续对话。");
+    await updateThreadStatus(threadId, "completed");
+    await setTaskStatus(taskId, "completed");
+  };
+
+  const terminalPatchRun = (runId: string, patch: Partial<TerminalRun>) => {
+    set((s) => ({
+      terminals: s.terminals.map((t) => ({
+        ...t,
+        runs: t.runs.map((r) => (r.id === runId ? { ...r, ...patch } : r)),
+      })),
+    }));
+  };
+
+  const runTerminalCommand = async (tabId: string, runId: string, command: string, cwd: string, approvalId?: string) => {
+    const execId = runId;
+    terminalPatchRun(runId, { status: "running", command, approvalId: approvalId ?? null });
+    try {
+      const res = await api.runCommand({ command, cwd, approvalId, execId, threadId: "terminal" });
+      set((s) => ({
+        terminals: s.terminals.map((t) => ({
+          ...t,
+          runs: t.runs.map((r) =>
+            r.id === runId
+              ? {
+                  ...r,
+                  status: (res.exitCode === 0 || res.exitCode === null ? "done" : "error") as TerminalRun["status"],
+                  output: r.output && r.output.length >= res.output.length ? r.output : res.output,
+                  exitCode: res.exitCode,
+                }
+              : r,
+          ),
+        })),
+      }));
+      void get().refreshGit();
+      void get().refreshAudits();
+    } catch (e) {
+      terminalPatchRun(runId, { status: "error", output: `执行失败：${errMsg(e)}\n`, exitCode: null });
+    }
+  };
+
+  return {
+    ready: false,
+    previewMode: !api.isDesktop,
+    appVersion: "0.1.1",
+    chaosPaths: null,
+
+    providers: [],
+    vault: {},
+    selectedProviderId: "deepseek",
+    selectedModel: "deepseek-chat",
+
+    projects: [],
+    workspace: null,
+    tree: {},
+    treeLoading: {},
+    expanded: {},
+
+    threads: [],
+    activeThreadId: null,
+    messages: {},
+    runningThreads: {},
+    waitingApprovals: {},
+    tasks: [],
+
+    approvals: [],
+    toolRecords: {},
+    checkpoints: [],
+    audits: [],
+
+    activeTab: "diff",
+    activeDiff: null,
+    preview: null,
+    git: null,
+    gitDiffText: null,
+    gitDiffLoading: false,
+
+    terminals: [],
+    activeTerminalId: null,
+    terminalApprovals: [],
+
+    settings: defaultSettings,
+    settingsModalOpen: false,
+    draft: "",
+    toasts: [],
+    tokens: { prompt: 0, completion: 0 },
+
+    updateInfo: null,
+    updateChecking: false,
+    updateError: null,
+    updateModalOpen: false,
+
+    setDraft: (v) => set({ draft: v }),
+    clearDiffView: () => set({ activeDiff: null, gitDiffText: null }),
+
+    init: async () => {
+      if (!terminalOutputBound) {
+        terminalOutputBound = true;
+        api.onCommandOutput((e) => {
+          set((s) => ({
+            terminals: s.terminals.map((t) => ({
+              ...t,
+              runs: t.runs.map((r) => (r.id === e.execId ? { ...r, output: r.output + e.data } : r)),
+            })),
+          }));
+        });
+      }
+      try {
+        const [paths, settings, providers, vaultList, projects, threads, tasks, checkpoints, approvals] = await Promise.all([
+          api.chaosInit(),
+          api.settingsGet(),
+          api.providerList(),
+          api.vaultStatus(),
+          api.workspaceList(),
+          api.threadList(),
+          api.taskList(),
+          api.checkpointList(),
+          api.approvalList(),
+        ]);
+        const vault: Record<string, VaultStatus> = {};
+        vaultList.forEach((v) => (vault[v.providerId] = v));
+
+        // pick provider: default -> first ready -> first
+        let providerId = settings.defaultProvider || "deepseek";
+        let prov = providers.find((p) => p.id === providerId);
+        if (!prov || prov.status !== "ready") {
+          const ready = providers.filter((p) => p.status === "ready").sort((a, b) => a.priority - b.priority)[0];
+          if (ready) {
+            providerId = ready.id;
+            prov = ready;
+          }
+        }
+        const model = prov ? (prov.models.some((m) => m.id === settings.defaultModel) ? settings.defaultModel : prov.defaultModel || prov.models[0]?.id || "") : "";
+        const info = await api.appInfo().catch(() => ({ version: "0.1.1", platform: "windows-x64", chaosRoot: paths.root }));
+
+        set({
+          chaosPaths: paths,
+          settings,
+          providers,
+          vault,
+          projects,
+          selectedProviderId: providerId,
+          selectedModel: model,
+          threads,
+          tasks,
+          checkpoints,
+          approvals: approvals.filter((a) => a.status === "pending" || a.status === "approved"),
+          appVersion: info.version || "0.1.1",
+          ready: true,
+        });
+
+        // Restore workspace
+        const last = projects.find((p) => p.id === settings.lastWorkspaceId) || projects[0];
+        if (last) {
+          try {
+            await get().openWorkspacePath(last.path);
+          } catch {
+            /* workspace folder may no longer exist */
+          }
+        }
+        const firstThread = threads[0];
+        if (firstThread) await get().selectThread(firstThread.id);
+        void get().refreshAudits();
+        // 启动后静默检查 GitHub 新版本；不打断当前操作，仅记录状态与提示。
+        window.setTimeout(() => {
+          void get().checkUpdate({ silent: true });
+        }, 1600);
+      } catch (e) {
+        set({ ready: true });
+        get().toast("error", "初始化失败", errMsg(e));
+      }
+    },
+
+    toast: (kind, title, message) => {
+      const id = uid();
+      set((s) => ({ toasts: [...s.toasts.slice(-3), { id, kind, title, message }] }));
+      window.setTimeout(() => get().dismissToast(id), kind === "error" ? 7000 : 4200);
+    },
+    dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
+
+    refreshProviders: async () => {
+      const providers = await api.providerList();
+      set({ providers });
+      // Validate current selection; fall back to a ready provider if needed.
+      const cur = get();
+      let p = providers.find((x) => x.id === cur.selectedProviderId);
+      if (!p || p.status !== "ready") {
+        const ready = providers.filter((x) => x.status === "ready").sort((a, b) => a.priority - b.priority)[0];
+        if (ready && ready.id !== cur.selectedProviderId) {
+          const model = ready.models.some((m) => m.id === cur.selectedModel) ? cur.selectedModel : ready.defaultModel || ready.models[0]?.id || "";
+          set({ selectedProviderId: ready.id, selectedModel: model });
+          get().toast("info", "已切换 Provider", `当前 Provider 不可用，已降级到 ${ready.name} / ${model}`);
+        } else if (ready && !ready.models.some((m) => m.id === cur.selectedModel)) {
+          set({ selectedModel: ready.defaultModel || ready.models[0]?.id || "" });
+        }
+      }
+    },
+    refreshVault: async () => {
+      const list = await api.vaultStatus();
+      const vault: Record<string, VaultStatus> = {};
+      list.forEach((v) => (vault[v.providerId] = v));
+      set({ vault });
+    },
+    selectModel: async (providerId, model) => {
+      set({ selectedProviderId: providerId, selectedModel: model });
+      const s = get();
+      const next = { ...s.settings, defaultProvider: providerId, defaultModel: model };
+      set({ settings: next });
+      try {
+        await api.settingsSet(next);
+      } catch {
+        /* ignore */
+      }
+      const tid = s.activeThreadId;
+      if (tid) {
+        try {
+          await api.threadUpdate({ id: tid, providerId, model });
+          set((st) => ({ threads: st.threads.map((t) => (t.id === tid ? { ...t, providerId, model } : t)) }));
+        } catch {
+          /* ignore */
+        }
+      }
+    },
+    updateSettings: async (patch) => {
+      const next = { ...get().settings, ...patch };
+      set({ settings: next });
+      try {
+        await api.settingsSet(next);
+      } catch (e) {
+        get().toast("error", "保存设置失败", errMsg(e));
+      }
+      if (patch.workbuddyConsent !== undefined || patch.approvalMode !== undefined) {
+        await get().refreshProviders().catch(() => {});
+      }
+    },
+    saveProviderPatch: async (patch) => {
+      try {
+        const providers = await api.providerUpdate(patch);
+        set({ providers });
+        const cur = get();
+        const p = providers.find((x) => x.id === cur.selectedProviderId);
+        if (p && p.id === patch.id && p.status === "ready" && !p.models.some((m) => m.id === cur.selectedModel)) {
+          const model = p.defaultModel || p.models[0]?.id || "";
+          set({ selectedModel: model });
+        }
+        get().toast("success", "Provider 配置已保存");
+        await get().refreshProviders();
+      } catch (e) {
+        get().toast("error", "保存 Provider 配置失败", errMsg(e));
+      }
+    },
+    setVaultKey: async (providerId, secret) => {
+      try {
+        const st = await api.vaultSet(providerId, secret);
+        set((s) => ({ vault: { ...s.vault, [providerId]: st } }));
+        await get().refreshProviders();
+        get().toast("success", "密钥已加密保存", "密钥由 Rust 后端使用 AES-256-GCM 加密存储，前端不再持有明文。");
+        return st.configured;
+      } catch (e) {
+        get().toast("error", "保存密钥失败", errMsg(e));
+        return false;
+      }
+    },
+    clearVaultKey: async (providerId) => {
+      try {
+        const st = await api.vaultDelete(providerId);
+        set((s) => ({ vault: { ...s.vault, [providerId]: st } }));
+        await get().refreshProviders();
+        get().toast("info", "密钥已清除");
+      } catch (e) {
+        get().toast("error", "清除密钥失败", errMsg(e));
+      }
+    },
+    checkHealth: async (providerId) => {
+      try {
+        const list = await api.providerHealth(providerId);
+        await get().refreshProviders();
+        const okCount = list.filter((h) => h.ok).length;
+        if (list.length === 1) {
+          get().toast(list[0].ok ? "success" : "warning", `${list[0].id} 健康检查：${list[0].ok ? "可用" : "不可用"}`, `${list[0].message}${list[0].latencyMs !== null ? ` · ${list[0].latencyMs}ms` : ""}`);
+        } else {
+          get().toast("info", "健康检查完成", `${okCount}/${list.length} 个 Provider 可用`);
+        }
+      } catch (e) {
+        get().toast("error", "健康检查失败", errMsg(e));
+      }
+    },
+    setSettingsModal: (open) => set({ settingsModalOpen: open }),
+
+    selectWorkspace: async () => {
+      const path = await api.pickWorkspaceDirectory();
+      if (!path) return;
+      await get().openWorkspacePath(path);
+    },
+    openWorkspacePath: async (path) => {
+      try {
+        const ws = await api.workspaceOpen(path);
+        const projects = await api.workspaceList();
+        const nextSettings = { ...get().settings, lastWorkspaceId: ws.id };
+        set({
+          workspace: ws,
+          projects,
+          tree: {},
+          expanded: {},
+          preview: null,
+          activeDiff: null,
+          gitDiffText: null,
+          settings: nextSettings,
+        });
+        void api.settingsSet(nextSettings).catch(() => {});
+        await get().loadDir("");
+        await get().refreshGit();
+        await get().refreshCheckpoints();
+      } catch (e) {
+        get().toast("error", "打开工作区失败", errMsg(e));
+      }
+    },
+    loadDir: async (path, force) => {
+      const s = get();
+      if (!s.workspace) return;
+      if (s.tree[path] && !force) return;
+      set((st) => ({ treeLoading: { ...st.treeLoading, [path]: true } }));
+      try {
+        const listing = await api.listDirectory(path);
+        set((st) => ({ tree: { ...st.tree, [path]: listing.entries }, treeLoading: { ...st.treeLoading, [path]: false } }));
+      } catch (e) {
+        set((st) => ({ treeLoading: { ...st.treeLoading, [path]: false } }));
+        get().toast("error", "读取目录失败", errMsg(e));
+      }
+    },
+    toggleDir: async (path) => {
+      const s = get();
+      const open = !!s.expanded[path];
+      set({ expanded: { ...s.expanded, [path]: !open } });
+      if (!open) await get().loadDir(path);
+    },
+    refreshTree: async () => {
+      const s = get();
+      if (!s.workspace) return;
+      const dirs = Object.keys(s.tree);
+      await Promise.all(dirs.map((d) => get().loadDir(d, true)));
+      if (dirs.length === 0) await get().loadDir("");
+    },
+    openFile: async (path) => {
+      try {
+        const file = await api.readFile(path);
+        set({ preview: file, activeTab: "preview" });
+      } catch (e) {
+        get().toast("error", "无法预览文件", errMsg(e));
+      }
+    },
+
+    newThread: async () => {
+      const s = get();
+      try {
+        const t = await api.threadCreate({
+          projectId: s.workspace?.id ?? null,
+          title: "新线程",
+          providerId: s.selectedProviderId,
+          model: s.selectedModel,
+        });
+        set((st) => ({ threads: [t, ...st.threads], activeThreadId: t.id, messages: { ...st.messages, [t.id]: [] }, activeTab: st.activeTab }));
+        return t.id;
+      } catch (e) {
+        get().toast("error", "创建线程失败", errMsg(e));
+        return "";
+      }
+    },
+    selectThread: async (id) => {
+      set({ activeThreadId: id });
+      try {
+        const msgs = await api.messageList(id);
+        set((s) => ({ messages: { ...s.messages, [id]: msgs } }));
+        const t = get().threads.find((x) => x.id === id);
+        if (t?.providerId && t.providerId !== get().selectedProviderId) {
+          const p = get().providers.find((x) => x.id === t.providerId);
+          if (p && p.status === "ready" && t.model) {
+            set({ selectedProviderId: t.providerId, selectedModel: t.model });
+          }
+        }
+      } catch (e) {
+        get().toast("error", "加载会话失败", errMsg(e));
+      }
+    },
+    deleteThread: async (id) => {
+      try {
+        await api.threadDelete(id);
+        const s = get();
+        const remaining = s.threads.filter((t) => t.id !== id);
+        const msgs = { ...s.messages };
+        delete msgs[id];
+        let active = s.activeThreadId;
+        if (active === id) {
+          active = remaining[0]?.id ?? null;
+        }
+        set({ threads: remaining, messages: msgs, activeThreadId: active });
+        if (active) await get().selectThread(active);
+      } catch (e) {
+        get().toast("error", "删除线程失败", errMsg(e));
+      }
+    },
+
+    sendMessage: async (text) => {
+      const content = text.trim();
+      if (!content) return;
+      const s = get();
+      if (s.runningThreads[s.activeThreadId || ""]) return;
+      const prov = s.providers.find((p) => p.id === s.selectedProviderId);
+      if (!prov || prov.status !== "ready") {
+        get().toast("warning", "当前 Provider 不可用", prov ? prov.reason : "请先在设置中配置 Provider 与密钥");
+        set({ settingsModalOpen: get().vault.deepseek?.configured ? false : true });
+        return;
+      }
+      if (!s.selectedModel) {
+        get().toast("warning", "请先选择模型");
+        return;
+      }
+      let threadId = s.activeThreadId;
+      if (!threadId) {
+        threadId = await get().newThread();
+        if (!threadId) return;
+      }
+      const thread = get().threads.find((t) => t.id === threadId);
+      if (thread && (thread.title === "新线程" || !thread.title)) {
+        const title = content.replace(/\s+/g, " ").slice(0, 26);
+        try {
+          const updated = await api.threadUpdate({ id: threadId, title, providerId: s.selectedProviderId, model: s.selectedModel });
+          set((st) => ({ threads: st.threads.map((t) => (t.id === threadId ? updated : t)) }));
+        } catch {
+          /* ignore */
+        }
+      }
+      await appendMessage({ threadId, role: "user", content });
+      let taskId: string | null = null;
+      try {
+        const task = await api.taskCreate({ threadId, title: content.replace(/\s+/g, " ").slice(0, 40) });
+        taskId = task.id;
+        set((st) => ({ tasks: [task, ...st.tasks] }));
+      } catch {
+        /* task record is best-effort */
+      }
+      await updateThreadStatus(threadId, "running");
+      await runLoop(threadId, taskId);
+    },
+
+    stopRun: async (threadId) => {
+      const tid = threadId || get().activeThreadId || "";
+      const ctx = threadRun.get(tid);
+      if (!ctx) return;
+      ctx.cancelled = true;
+      // reject pending approvals for this thread
+      [...approvalWaiters.entries()].forEach(([aid, w]) => {
+        if (w.threadId === tid) denyWaiter(aid);
+      });
+      try {
+        await api.providerCancel(ctx.requestId);
+      } catch {
+        /* already finished */
+      }
+      runs.delete(ctx.requestId);
+      try {
+        await api.commandCancel(ctx.requestId);
+      } catch {
+        /* ignore */
+      }
+    },
+
+    retryGeneration: async (assistantMsgId) => {
+      const s = get();
+      const tid = s.activeThreadId;
+      if (!tid) return;
+      if (s.runningThreads[tid]) return;
+      const list = s.messages[tid] || [];
+      const idx = list.findIndex((m) => m.id === assistantMsgId);
+      if (idx < 0) return;
+      // Remove the assistant message and everything after it (keep the user prompt)
+      const removed = list.slice(idx);
+      for (const m of removed) {
+        if (m.role === "assistant" && m.toolCalls?.length) {
+          // nothing persisted for tool state beyond messages
+        }
+      }
+      const kept = list.slice(0, idx);
+      set({ messages: { ...s.messages, [tid]: kept } });
+      try {
+        if (api.isDesktop) {
+          await api.messageDeleteFrom({ threadId: tid, fromMessageId: assistantMsgId });
+        }
+      } catch {
+        /* ignore */
+      }
+      let taskId: string | null = null;
+      try {
+        const task = await api.taskCreate({ threadId: tid, title: "重试生成" });
+        taskId = task.id;
+        set((st) => ({ tasks: [task, ...st.tasks] }));
+      } catch {
+        /* ignore */
+      }
+      await updateThreadStatus(tid, "running");
+      await runLoop(tid, taskId);
+    },
+
+    decideApproval: async (approvalId, decision, modifiedArgs) => {
+      try {
+        const updated = await api.approvalDecide({ approvalId, decision, modifiedArgs });
+        upsertApproval(updated);
+        const w = approvalWaiters.get(approvalId);
+        if (w) {
+          approvalWaiters.delete(approvalId);
+          w.resolve({ decision: updated.status, modifiedArgs: modifiedArgs });
+        }
+        if (decision === "approved" || decision === "modified") {
+          get().toast("success", decision === "modified" ? "已按修改后的参数批准" : "已批准", updated.path || updated.command || undefined);
+        } else {
+          get().toast("info", "已拒绝该操作");
+        }
+      } catch (e) {
+        get().toast("error", "审批操作失败", errMsg(e));
+      }
+    },
+
+    setActiveTab: (tab) => set({ activeTab: tab }),
+    showApprovalDiff: (approvalId) => {
+      const a = get().approvals.find((x) => x.id === approvalId);
+      if (!a) return;
+      if (a.kind === "run_command") {
+        set({ activeTab: "terminal" });
+        return;
+      }
+      set({
+        activeTab: "diff",
+        activeDiff: {
+          key: a.id,
+          title: a.title,
+          path: a.path || "",
+          original: a.beforeContent || "",
+          modified: a.afterContent || "",
+          approvalId: a.id,
+          additions: a.additions,
+          deletions: a.deletions,
+          kind: "file",
+        },
+      });
+    },
+    showCheckpoint: (checkpointId) => {
+      const cp = get().checkpoints.find((c) => c.id === checkpointId);
+      if (!cp) return;
+      set({
+        activeTab: "diff",
+        activeDiff: {
+          key: cp.id,
+          title: `${cp.restored ? "已回滚" : "已应用"} · ${cp.tool}`,
+          path: cp.filePath,
+          original: cp.beforeContent,
+          modified: cp.afterContent,
+          checkpointId: cp.id,
+          additions: cp.additions,
+          deletions: cp.deletions,
+          kind: "checkpoint",
+        },
+      });
+    },
+    showGitDiff: async (path) => {
+      set({ activeTab: "diff", gitDiffLoading: true });
+      try {
+        const text = await api.gitDiff(path);
+        if (!text.trim()) {
+          get().toast("info", "暂无 Git 差异", "工作区相对 HEAD 没有未提交的改动。");
+          set({ gitDiffText: null, gitDiffLoading: false });
+          return;
+        }
+        set({ gitDiffText: text, gitDiffLoading: false, activeDiff: null });
+      } catch (e) {
+        set({ gitDiffLoading: false });
+        get().toast("error", "获取 Git Diff 失败", errMsg(e));
+      }
+    },
+    rollbackCheckpoint: async (checkpointId) => {
+      try {
+        const r = await api.rollback({ mode: "checkpoint", checkpointId });
+        if (r.ok) {
+          get().toast("success", "已回滚", r.output);
+          await get().refreshCheckpoints();
+          await get().refreshGit();
+          await get().refreshTree();
+          const preview = get().preview;
+          if (preview) {
+            const cp = get().checkpoints.find((c) => c.id === checkpointId);
+            if (cp && cp.filePath === preview.path) await get().openFile(preview.path);
+          }
+          await get().refreshAudits();
+        } else {
+          get().toast("error", "回滚失败", r.error || "未知错误");
+        }
+      } catch (e) {
+        get().toast("error", "回滚失败", errMsg(e));
+      }
+    },
+    refreshGit: async () => {
+      const ws = get().workspace;
+      if (!ws) return;
+      try {
+        const git = await api.gitStatus();
+        set({ git });
+      } catch {
+        /* not a git repo or git missing */
+      }
+    },
+    refreshCheckpoints: async () => {
+      try {
+        const checkpoints = await api.checkpointList();
+        set({ checkpoints });
+      } catch {
+        /* ignore */
+      }
+    },
+
+    newTerminal: () => {
+      const s = get();
+      const id = uid();
+      const n = s.terminals.length + 1;
+      const tab: TerminalTab = { id, title: `终端 ${n}`, runs: [] };
+      set({ terminals: [...s.terminals, tab], activeTerminalId: id, activeTab: "terminal" });
+    },
+    closeTerminal: (id) => {
+      const s = get();
+      const remaining = s.terminals.filter((t) => t.id !== id);
+      set({
+        terminals: remaining,
+        activeTerminalId: s.activeTerminalId === id ? remaining[remaining.length - 1]?.id ?? null : s.activeTerminalId,
+        terminalApprovals: s.terminalApprovals.filter((a) => a.tabId !== id),
+      });
+    },
+    setActiveTerminal: (id) => set({ activeTerminalId: id }),
+    terminalSubmit: async (tabId, command) => {
+      const cmd = command.trim();
+      if (!cmd) return;
+      const ws = get().workspace;
+      if (!ws) {
+        get().toast("warning", "请先选择工作区");
+        return;
+      }
+      const runId = uid();
+      const run: TerminalRun = {
+        id: runId,
+        approvalId: null,
+        command: cmd,
+        cwd: ws.path,
+        status: "pending",
+        output: "",
+        exitCode: null,
+        startedAt: Date.now(),
+      };
+      set((s) => ({
+        terminals: s.terminals.map((t) => (t.id === tabId ? { ...t, runs: [...t.runs, run] } : t)),
+      }));
+      try {
+        const preview = await api.toolPreview({ toolCallId: runId, threadId: "terminal", name: "run_command", args: { command: cmd } });
+        const approval = preview.approval;
+        upsertApproval(approval);
+        set((s) => ({
+          terminals: s.terminals.map((t) => (t.id === tabId ? { ...t, runs: t.runs.map((r) => (r.id === runId ? { ...r, approvalId: approval.id } : r)) } : t)),
+        }));
+        if (approval.status === "approved") {
+          await runTerminalCommand(tabId, runId, cmd, ws.path, approval.id);
+          if (approval.status === "approved") {
+            // mark approval as consumed locally so the card disappears
+            set((s) => ({ approvals: s.approvals.map((a) => (a.id === approval.id ? { ...a, status: "used" } : a)) }));
+          }
+        } else {
+          set((s) => ({
+            terminalApprovals: [
+              ...s.terminalApprovals.filter((a) => a.approvalId !== approval.id),
+              { approvalId: approval.id, runId, tabId, command: cmd, detail: approval.detail, status: "pending" },
+            ],
+          }));
+        }
+      } catch (e) {
+        terminalPatchRun(runId, { status: "error", output: `无法创建命令审批：${errMsg(e)}\n` });
+      }
+    },
+    decideTerminalApproval: async (approvalId, decision, command) => {
+      const item = get().terminalApprovals.find((a) => a.approvalId === approvalId);
+      if (!item) return;
+      try {
+        const modifiedArgs = decision === "modified" && command ? { command } : undefined;
+        const updated = await api.approvalDecide({ approvalId, decision, modifiedArgs });
+        upsertApproval(updated);
+        set((s) => ({
+          terminalApprovals: s.terminalApprovals.map((a) => (a.approvalId === approvalId ? { ...a, status: updated.status === "pending" ? "pending" : (updated.status as TerminalApproval["status"]) } : a)),
+        }));
+        if (decision === "rejected") {
+          terminalPatchRun(item.runId, { status: "rejected", output: "已拒绝执行该命令。\n" });
+        } else {
+          const ws = get().workspace;
+          const cmd = modifiedArgs?.command || item.command;
+          await runTerminalCommand(item.tabId, item.runId, cmd, ws?.path || "", approvalId);
+          set((s) => ({ approvals: s.approvals.map((a) => (a.id === approvalId ? { ...a, status: "used" } : a)) }));
+        }
+      } catch (e) {
+        get().toast("error", "命令审批失败", errMsg(e));
+      }
+    },
+    cancelTerminalRun: async (runId) => {
+      try {
+        await api.commandCancel(runId);
+        terminalPatchRun(runId, { status: "error", output: "\n^C 已取消\n" });
+      } catch (e) {
+        get().toast("error", "取消命令失败", errMsg(e));
+      }
+    },
+
+    exportLogs: async () => {
+      try {
+        const path = await api.logsExport();
+        get().toast("success", "日志已导出（已脱敏）", path);
+      } catch (e) {
+        get().toast("error", "导出日志失败", errMsg(e));
+      }
+    },
+    clearCache: async () => {
+      try {
+        const bytes = await api.cacheClear();
+        get().toast("success", "缓存已清理", `已释放 ${(bytes / 1024).toFixed(1)} KB（不影响会话与检查点）`);
+      } catch (e) {
+        get().toast("error", "清理缓存失败", errMsg(e));
+      }
+    },
+    refreshAudits: async () => {
+      try {
+        const audits = await api.auditList(80);
+        set({ audits });
+      } catch {
+        /* ignore */
+      }
+    },
+
+    checkUpdate: async (opts) => {
+      if (get().updateChecking) return get().updateInfo;
+      set({ updateChecking: true, updateError: null });
+      try {
+        const info = await api.updateCheck();
+        set({ updateInfo: info, updateChecking: false, updateError: null });
+        if (!opts?.silent) {
+          if (info.hasUpdate) {
+            set({ updateModalOpen: true });
+          } else {
+            get().toast("success", "已是最新版本", `当前 v${info.currentVersion} 已是 GitHub 上的最新发布版本`);
+          }
+        } else if (info.hasUpdate) {
+          get().toast("info", `发现新版本 v${info.latestVersion}`, "点击顶部栏更新按钮查看发布说明与 GitHub 下载地址");
+        }
+        return info;
+      } catch (e) {
+        const message = errMsg(e);
+        set({ updateChecking: false, updateError: message });
+        if (!opts?.silent) get().toast("error", "检查更新失败", message);
+        return null;
+      }
+    },
+    setUpdateModalOpen: (open) => set({ updateModalOpen: open }),
+    openUpdateUrl: async (url) => {
+      try {
+        await api.updateOpen(url);
+      } catch (e) {
+        get().toast("error", "无法打开链接", errMsg(e));
+      }
+    },
+  };
+});

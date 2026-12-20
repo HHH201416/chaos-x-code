@@ -1,0 +1,59 @@
+[package]
+name = "chaos-x-code"
+version = "0.1.1"
+description = "Chaos X Code - Windows desktop AI coding workbench and local coding agent"
+authors = ["Chaos X Code"]
+edition = "2021"
+rust-version = "1.77"
+license = "MIT"
+
+[lib]
+name = "chaos_x_code_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "chaos-x-code"
+path = "src/main.rs"
+
+[features]
+# Production builds embed the frontend (apps/desktop/dist) into the binary via
+# the custom protocol. Without this feature the Tauri CLI/cargo build is
+# treated as a development build and tries to load `devUrl`
+# (http://127.0.0.1:1420), which shows "ERR_CONNECTION_REFUSED" when no dev
+# server is running. `scripts/build-app.mjs` always builds with this feature.
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "native-tls"] }
+futures-util = "0.3"
+# Links Windows' built-in winsqlite3.dll (SQLite 3.x) directly — no C compiler
+# or bundled SQLite source build is required. `bundled_bindings` ships prebuilt
+# FFI declarations so bindgen/libclang is not needed either.
+rusqlite = { version = "0.37", default-features = false }
+libsqlite3-sys = { version = "0.35", features = ["bundled_bindings"] }
+aes-gcm = "0.10"
+rand = "0.8"
+base64 = "0.22"
+similar = "2"
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+walkdir = "2"
+dirs = "5"
+which = "6"
+regex = "1"
+dotenvy = "0.15"
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

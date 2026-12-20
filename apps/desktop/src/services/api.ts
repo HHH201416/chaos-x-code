@@ -1,0 +1,287 @@
+// Unified frontend API. In the desktop app every call goes through Tauri invoke to
+// Rust; outside Tauri (browser preview) a local mock implements the same surface.
+import { call, isTauriRuntime, onEvent } from "./bridge";
+import { mockApi } from "./mock";
+import type {
+  AppSettings,
+  Approval,
+  AuditLog,
+  ChaosPaths,
+  ChatDone,
+  Checkpoint,
+  CommandResult,
+  DirListing,
+  FilePreview,
+  GitStatus,
+  Message,
+  ModelInfo,
+  ProviderChatArgs,
+  ProviderHealth,
+  ProviderPatch,
+  ProviderSummary,
+  SearchHit,
+  Task,
+  Thread,
+  ThreadToolCall,
+  ToolPreview,
+  ToolResult,
+  UpdateInfo,
+  VaultStatus,
+  WorkspaceInfo,
+} from "./types";
+
+export const isDesktop = isTauriRuntime();
+
+type ProviderEvt =
+  | { type: "chunk"; requestId: string; delta: string; reasoning?: string }
+  | { type: "done"; requestId: string; done: ChatDone }
+  | { type: "error"; requestId: string; message: string };
+
+interface PendingChat {
+  onChunk: (c: { delta: string; reasoning?: string }) => void;
+  resolve: (d: ChatDone) => void;
+  reject: (e: Error) => void;
+  content: string;
+  reasoning: string;
+}
+
+const pendingChats = new Map<string, PendingChat>();
+const commandListeners = new Set<(e: { execId: string; stream: string; data: string }) => void>();
+let providerListenerReady = false;
+let commandListenerReady = false;
+
+async function ensureProviderListener() {
+  if (providerListenerReady || !isDesktop) return;
+  providerListenerReady = true;
+  // Rust emits camelCase payloads on these channels.
+  await onEvent<{ requestId: string; delta: string; reasoning?: string }>("provider://chunk", (p) => {
+    const h = pendingChats.get(p.requestId);
+    if (!h) return;
+    if (p.delta) h.content += p.delta;
+    if (p.reasoning) h.reasoning += p.reasoning;
+    h.onChunk({ delta: p.delta || "", reasoning: p.reasoning });
+  });
+  await onEvent<ChatDone>("provider://done", (p) => {
+    const h = pendingChats.get(p.requestId);
+    if (!h) return;
+    pendingChats.delete(p.requestId);
+    h.resolve(p);
+  });
+  await onEvent<{ requestId: string; message: string }>("provider://error", (p) => {
+    const h = pendingChats.get(p.requestId);
+    if (!h) return;
+    pendingChats.delete(p.requestId);
+    h.reject(new Error(p.message || "Provider 请求失败"));
+  });
+}
+
+async function ensureCommandListener() {
+  if (commandListenerReady || !isDesktop) return;
+  commandListenerReady = true;
+  await onEvent<{ execId: string; stream: string; data: string }>("command://output", (p) => {
+    commandListeners.forEach((fn) => fn(p));
+  });
+}
+
+export const api = {
+  isDesktop,
+
+  // ---------- chaos / app ----------
+  chaosInit(): Promise<ChaosPaths> {
+    return isDesktop ? call("chaos_init") : mockApi.chaosInit();
+  },
+  chaosGetPaths(): Promise<ChaosPaths> {
+    return isDesktop ? call("chaos_get_paths") : mockApi.chaosInit();
+  },
+  chaosOpenDir(which: string): Promise<void> {
+    return isDesktop ? call("chaos_open_dir", { args: { which } }) : mockApi.chaosOpenDir(which);
+  },
+  appInfo(): Promise<{ version: string; platform: string; chaosRoot: string }> {
+    return isDesktop ? call("app_info") : mockApi.appInfo();
+  },
+
+  // ---------- updates (GitHub Releases) ----------
+  updateCheck(): Promise<UpdateInfo> {
+    return isDesktop ? call("update_check") : mockApi.updateCheck();
+  },
+  updateOpen(url: string): Promise<void> {
+    return isDesktop ? call("update_open", { args: { url } }) : mockApi.updateOpen(url);
+  },
+
+  // ---------- workspace ----------
+  workspaceList(): Promise<WorkspaceInfo[]> {
+    return isDesktop ? call("workspace_list") : mockApi.workspaceList();
+  },
+  workspaceOpen(path: string): Promise<WorkspaceInfo> {
+    return isDesktop ? call("workspace_open", { args: { path } }) : mockApi.workspaceOpen(path);
+  },
+  async pickWorkspaceDirectory(): Promise<string | null> {
+    if (!isDesktop) return "D:\\Projects\\aurora-notes";
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const picked = await open({ directory: true, multiple: false, title: "选择工作区文件夹" });
+    return typeof picked === "string" ? picked : null;
+  },
+  listDirectory(path: string): Promise<DirListing> {
+    return isDesktop ? call("list_directory", { args: { path } }) : mockApi.listDirectory(path);
+  },
+  readFile(path: string): Promise<FilePreview> {
+    return isDesktop ? call("read_file", { args: { path } }) : mockApi.readFile(path);
+  },
+  searchCode(query: string, path?: string): Promise<SearchHit[]> {
+    return isDesktop ? call("search_code", { args: { query, path } }) : mockApi.searchCode(query);
+  },
+
+  // ---------- providers ----------
+  providerList(): Promise<ProviderSummary[]> {
+    return isDesktop ? call("provider_list") : mockApi.providerList();
+  },
+  providerModels(providerId: string): Promise<ModelInfo[]> {
+    return isDesktop ? call("provider_models", { args: { providerId } }) : mockApi.providerModels(providerId);
+  },
+  providerHealth(providerId?: string): Promise<ProviderHealth[]> {
+    return isDesktop ? call("provider_health", { args: { providerId: providerId ?? null } }) : mockApi.providerHealth(providerId);
+  },
+  providerUpdate(patch: ProviderPatch): Promise<ProviderSummary[]> {
+    return isDesktop ? call("provider_update", { args: { patch } }) : mockApi.providerUpdate(patch);
+  },
+  async providerChatStream(args: ProviderChatArgs, onChunk: (c: { delta: string; reasoning?: string }) => void): Promise<ChatDone> {
+    if (!isDesktop) return mockApi.providerChatStream(args, onChunk);
+    await ensureProviderListener();
+    return new Promise<ChatDone>((resolve, reject) => {
+      pendingChats.set(args.requestId, { onChunk, resolve, reject, content: "", reasoning: "" });
+      call("provider_chat_stream", { args }).catch((e) => {
+        pendingChats.delete(args.requestId);
+        reject(new Error(String(e)));
+      });
+    });
+  },
+  async providerCancel(requestId: string): Promise<void> {
+    if (!isDesktop) {
+      await mockApi.providerCancel(requestId);
+      const h = pendingChats.get(requestId);
+      if (h) {
+        pendingChats.delete(requestId);
+        h.reject(new Error("cancelled"));
+      }
+      return;
+    }
+    await call("provider_cancel", { args: { requestId } });
+    const h = pendingChats.get(requestId);
+    if (h) {
+      pendingChats.delete(requestId);
+      h.reject(new Error("cancelled"));
+    }
+  },
+
+  // ---------- vault ----------
+  vaultStatus(): Promise<VaultStatus[]> {
+    return isDesktop ? call("vault_status") : mockApi.vaultStatus();
+  },
+  vaultSet(providerId: string, secret: string): Promise<VaultStatus> {
+    return isDesktop ? call("vault_set", { args: { providerId, secret } }) : mockApi.vaultSet(providerId, secret);
+  },
+  vaultDelete(providerId: string): Promise<VaultStatus> {
+    return isDesktop ? call("vault_delete", { args: { providerId } }) : mockApi.vaultDelete(providerId);
+  },
+
+  // ---------- threads & messages ----------
+  threadList(): Promise<Thread[]> {
+    return isDesktop ? call("thread_list") : mockApi.threadList();
+  },
+  threadCreate(args: { projectId?: string | null; title?: string; providerId?: string | null; model?: string | null }): Promise<Thread> {
+    return isDesktop ? call("thread_create", { args }) : mockApi.threadCreate({ projectId: args.projectId ?? undefined, title: args.title, providerId: args.providerId ?? undefined, model: args.model ?? undefined });
+  },
+  threadUpdate(args: { id: string; title?: string; providerId?: string; model?: string; status?: Thread["status"] }): Promise<Thread> {
+    return isDesktop ? call("thread_update", { args }) : mockApi.threadUpdate(args);
+  },
+  threadDelete(id: string): Promise<void> {
+    return isDesktop ? call("thread_delete", { args: { id } }) : mockApi.threadDelete(id);
+  },
+  messageList(threadId: string): Promise<Message[]> {
+    return isDesktop ? call("message_list", { args: { threadId } }) : mockApi.messageList(threadId);
+  },
+  messageAppend(m: Partial<Message> & { threadId: string; role: Message["role"]; content: string }): Promise<Message> {
+    return isDesktop ? call("message_append", { args: { message: m } }) : mockApi.messageAppend(m);
+  },
+  messageUpdate(args: { id: string; threadId: string; content?: string; reasoning?: string; toolCalls?: ThreadToolCall[]; pending?: boolean; error?: boolean }): Promise<void> {
+    return isDesktop ? call("message_update", { args }) : mockApi.messageUpdate(args);
+  },
+  messageDeleteFrom(args: { threadId: string; fromMessageId: string }): Promise<void> {
+    return isDesktop ? call("message_delete_from", { args }) : mockApi.messageDeleteFrom(args);
+  },
+
+  // ---------- agent tools & approvals ----------
+  toolPreview(args: { toolCallId: string; threadId: string; name: string; args: Record<string, unknown> }): Promise<ToolPreview> {
+    return isDesktop ? call("tool_preview", { args }) : mockApi.toolPreview(args);
+  },
+  toolExecute(args: { toolCallId: string; threadId: string; name: string; args: Record<string, unknown>; approvalId?: string }): Promise<ToolResult> {
+    return isDesktop ? call("tool_execute", { args }) : mockApi.toolExecute(args);
+  },
+  approvalList(threadId?: string): Promise<Approval[]> {
+    return isDesktop ? call("approval_list", { args: { threadId: threadId ?? null } }) : mockApi.approvalList(threadId);
+  },
+  approvalDecide(args: { approvalId: string; decision: Approval["status"]; modifiedArgs?: Record<string, unknown> }): Promise<Approval> {
+    return isDesktop ? call("approval_decide", { args }) : mockApi.approvalDecide(args);
+  },
+
+  // ---------- commands / terminal ----------
+  runCommand(args: { command: string; cwd?: string; approvalId?: string; execId: string; threadId?: string }): Promise<CommandResult> {
+    return isDesktop ? call("run_command", { args }) : mockApi.runCommand(args);
+  },
+  commandCancel(execId: string): Promise<void> {
+    return isDesktop ? call("command_cancel", { args: { execId } }) : mockApi.commandCancel(execId);
+  },
+  onCommandOutput(handler: (e: { execId: string; stream: string; data: string }) => void): () => void {
+    if (isDesktop) {
+      void ensureCommandListener();
+      commandListeners.add(handler);
+      return () => commandListeners.delete(handler);
+    }
+    return () => {};
+  },
+
+  // ---------- git / checkpoints ----------
+  gitStatus(): Promise<GitStatus> {
+    return isDesktop ? call("git_status") : mockApi.gitStatus();
+  },
+  gitDiff(path?: string): Promise<string> {
+    return isDesktop ? call("git_diff", { args: { path: path ?? null } }) : mockApi.gitDiff(path);
+  },
+  rollback(args: { mode: "checkpoint" | "git"; checkpointId?: string; path?: string }): Promise<ToolResult> {
+    return isDesktop ? call("rollback", { args }) : mockApi.rollback(args);
+  },
+  checkpointList(): Promise<Checkpoint[]> {
+    return isDesktop ? call("checkpoint_list") : mockApi.checkpointList();
+  },
+
+  // ---------- tasks ----------
+  taskCreate(args: { threadId?: string | null; title: string }): Promise<Task> {
+    return isDesktop ? call("task_create", { args }) : mockApi.taskCreate({ threadId: args.threadId ?? undefined, title: args.title });
+  },
+  taskUpdate(args: { id: string; status: Task["status"] }): Promise<Task> {
+    return isDesktop ? call("task_update", { args }) : mockApi.taskUpdate(args);
+  },
+  taskList(): Promise<Task[]> {
+    return isDesktop ? call("task_list") : mockApi.taskList();
+  },
+  taskCancel(id: string): Promise<Task> {
+    return isDesktop ? call("task_cancel", { args: { id } }) : mockApi.taskCancel({ id });
+  },
+
+  // ---------- settings / maintenance ----------
+  settingsGet(): Promise<AppSettings> {
+    return isDesktop ? call("settings_get") : mockApi.settingsGet();
+  },
+  settingsSet(settings: AppSettings): Promise<AppSettings> {
+    return isDesktop ? call("settings_set", { args: { settings } }) : mockApi.settingsSet({ settings });
+  },
+  auditList(limit = 50): Promise<AuditLog[]> {
+    return isDesktop ? call("audit_list", { args: { limit } }) : mockApi.auditList(limit);
+  },
+  logsExport(): Promise<string> {
+    return isDesktop ? call("logs_export") : mockApi.logsExport();
+  },
+  cacheClear(): Promise<number> {
+    return isDesktop ? call("cache_clear") : mockApi.cacheClear();
+  },
+};

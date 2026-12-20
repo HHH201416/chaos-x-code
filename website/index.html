@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Chaos X Code — Windows 桌面 AI 编程工作台与本地编码 Agent</title>
+  <meta name="description" content="Chaos X Code 是一款 Windows 桌面 AI 编程工作台与本地编码 Agent：Rust 后端统一代理 DeepSeek / Codex / DSH / WorkBuddy，所有文件修改与命令执行都经过 Diff 审查与人工审批，支持检查点回滚与审计日志。" />
+  <meta name="theme-color" content="#0B0F17" />
+  <link rel="icon" href="favicon.ico" sizes="any" />
+  <link rel="icon" type="image/png" href="assets/logo.png" />
+  <link rel="apple-touch-icon" href="assets/icon-1024.png" />
+  <meta property="og:title" content="Chaos X Code v0.1.1" />
+  <meta property="og:description" content="Windows 桌面 AI 编程工作台与本地编码 Agent：Diff 审批、终端审批、检查点回滚、Rust 后端密钥托管。" />
+  <meta property="og:image" content="assets/icon-1024.png" />
+  <link rel="stylesheet" href="styles.css?v=0.1.1" />
+</head>
+<body>
+
+<header class="nav">
+  <div class="container">
+    <a class="brand" href="#top">
+      <img src="assets/logo.svg" alt="Chaos X Code logo" />
+      <span>Chaos X Code</span>
+      <span class="ver" data-release="version">v0.1.1</span>
+    </a>
+    <nav class="nav-links" aria-label="主导航">
+      <a href="#features">能力</a>
+      <a href="#workflow">工作流</a>
+      <a href="#download">下载</a>
+      <a href="#cli">CLI</a>
+      <a href="#changelog">更新日志</a>
+      <a class="btn btn-primary nav-cta" href="#download" data-dl="setup">下载安装包</a>
+    </nav>
+  </div>
+</header>
+
+<main id="top">
+  <div class="container">
+    <!-- Hero -->
+    <section class="hero" aria-labelledby="hero-title">
+      <div>
+        <span class="eyebrow"><span class="dot"></span> v0.1.1 正式发布 · Windows x64 · 本地优先</span>
+        <h1 id="hero-title">把 AI 编程装进<br />你的 Windows 桌面</h1>
+        <p class="lede">
+          Chaos X Code 是一个<strong>桌面 AI 编程工作台 + 本地编码 Agent</strong>：选择工作区、下达指令，模型通过工具读取代码、提出修改；
+          每一次写入与命令都要经过 <strong>Diff 审查与人工审批</strong>，失败可以一键回滚。所有请求由 Rust 后端代理，密钥不进入前端。
+        </p>
+        <div class="hero-cta">
+          <a class="btn btn-primary btn-lg" href="#download" data-dl="setup">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            下载安装包 <span class="mono" style="font-weight:500;opacity:.8">Setup.exe</span>
+          </a>
+          <a class="btn btn-lg" href="#download" data-dl="zip">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
+            绿色版 ZIP
+          </a>
+        </div>
+        <div class="hero-meta">
+          <span class="pill"><b>Rust</b> 后端代理</span>
+          <span class="pill"><b>AES-256-GCM</b> 密钥加密</span>
+          <span class="pill"><b>SQLite</b> 会话 / 审计 / 检查点</span>
+          <span class="pill"><b>MIT</b> 许可</span>
+          <span class="pill">Win10 1809+ / Win11</span>
+        </div>
+      </div>
+
+      <!-- App window mock (pure HTML/CSS) -->
+      <div class="window" aria-hidden="true">
+        <div class="window-bar">
+          <img src="assets/logo.svg" alt="" />
+          <span class="title">Chaos X Code</span>
+          <span class="tag">v0.1.1 · 审批模式</span>
+        </div>
+        <div class="window-body">
+          <div class="mock-col">
+            <div class="mock-label">工作区</div>
+            <div class="mock-item active"><span class="ico"></span>src</div>
+            <div class="mock-item"><span class="ico"></span>app.ts</div>
+            <div class="mock-item"><span class="ico"></span>theme.ts</div>
+            <div class="mock-item"><span class="ico"></span>package.json</div>
+            <div class="mock-item"><span class="ico"></span>README.md</div>
+            <div class="mock-label" style="margin-top:10px">线程</div>
+            <div class="mock-item active"><span class="ico"></span>工具栏组件</div>
+            <div class="mock-item"><span class="ico"></span>修复主题切换</div>
+          </div>
+          <div class="mock-col">
+            <div class="mock-label">对话 · DeepSeek / deepseek-chat</div>
+            <div class="mock-chat">
+              <div class="bubble user">给页面加一个工具栏组件，并接入入口文件</div>
+              <div class="bubble ai">我会先读取 <b>src/app.ts</b> 确认入口结构，然后创建 <b>toolbar.ts</b> 并给出补丁。</div>
+              <div class="tool-card">
+                <div class="row">
+                  <span>修改文件 · apply_patch</span>
+                  <span class="chip">待审批</span>
+                </div>
+                <pre>src/app.ts  +3  -0</pre>
+                <div class="actions">
+                  <span class="btn-xs btn-ok">批准</span>
+                  <span class="btn-xs btn-ghost-xs">修改后批准</span>
+                  <span class="btn-xs btn-ghost-xs">拒绝</span>
+                </div>
+              </div>
+            </div>
+            <div class="mock-input"><span>描述任务，Enter 发送…</span><span class="send">↑</span></div>
+          </div>
+          <div class="mock-col">
+            <div class="mock-label">Diff 审查</div>
+            <div class="diff-box" style="margin-bottom:8px">
+              <div class="h"><span>src/app.ts</span><span class="add">+3</span><span class="del">-0</span></div>
+              <div class="l">import { renderToolbar…</div>
+              <div class="l add">+import { renderToolbar…</div>
+              <div class="l add">+  renderToolbar(root);</div>
+            </div>
+            <div class="mock-label">检查点</div>
+            <div class="mock-item"><span class="ico"></span>apply_patch · 可回滚</div>
+            <div class="mock-label" style="margin-top:10px">终端 · 已审批</div>
+            <div class="diff-box">
+              <div class="h"><span>cmd /C npm run build</span></div>
+              <div class="l add">✓ built in 2.1s</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Features -->
+    <section id="features">
+      <div class="section-head">
+        <div class="kicker">Capabilities</div>
+        <h2>不是聊天框，是真正能审、能控、能回滚的编码工作台</h2>
+        <p>从工作区文件树到 Diff 审查、终端命令与检查点，每一步都落在 Rust 后端与 SQLite 里，可追溯、可审计。</p>
+      </div>
+      <div class="grid grid-3">
+        <div class="card">
+          <div class="icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/><path d="m9 12 2 2 4-4"/></svg></div>
+          <h3>密钥只留在后端</h3>
+          <p>API Key 通过设置页输入后由 Rust 使用 <b>AES-256-GCM</b> 加密写入 <code>.chaos/vault</code>，前端只显示“已配置 / 未配置”。也支持从 <code>.env</code> 读取 <code>DEEPSEEK_API_KEY</code>，日志与导出自动脱敏。</p>
+        </div>
+        <div class="card">
+          <div class="icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M15 2v2M9 2v2M15 20v2M9 20v2M2 15h2M2 9h2M20 15h2M20 9h2"/></svg></div>
+          <h3>统一 Provider 架构</h3>
+          <p>内置 <b>DeepSeek</b>、<b>Codex</b>、<b>DSH</b>、<b>WorkBuddy</b> 四个适配器：统一流式接口、模型按 Provider 分组、不可用项置灰并标注原因；任一 Provider 不可用时自动降级到可用的 DeepSeek。</p>
+        </div>
+        <div class="card">
+          <div class="icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M9 15h6M9 11h3"/></svg></div>
+          <h3>Diff 审查与人工审批</h3>
+          <p>Agent 调用 <code>write_file</code> / <code>apply_patch</code> / <code>run_command</code> 时先生成审批与 Diff：可以<b>批准、修改后批准或拒绝</b>；只读模式下写操作直接拒绝；白名单命令自动批准但仍记审计。</p>
+        </div>
+        <div class="card">
+          <div class="icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4 17 6-6-6-6"/><path d="M12 19h8"/></svg></div>
+          <h3>本地终端与命令审计</h3>
+          <p>多标签终端直接在<b>工作区目录</b>执行命令，输出通过 Rust 流式回传；每条命令必须先获得审批（或命中白名单），可随时取消，执行结果写入 <code>audit_logs</code>。</p>
+        </div>
+        <div class="card">
+          <div class="icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg></div>
+          <h3>检查点与一键回滚</h3>
+          <p>每次文件写入都会生成检查点（修改前后全文、增删行数），可以在 Diff 面板中对比并回滚到修改前；也能查看 Git 状态与 Diff，按文件恢复。</p>
+        </div>
+        <div class="card">
+          <div class="icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4 3 9 3s9-1.34 9-3"/></svg></div>
+          <h3>本地 SQLite 持久化</h3>
+          <p>会话、消息、工具调用、审批、审计、任务与检查点全部存储在 <code>%USERPROFILE%\.chaos\chaos.db</code>，按项目自动初始化 <code>&lt;工作区&gt;/.chaos/project.json</code> 并写入 <code>.gitignore</code>。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Workflow -->
+    <section id="workflow" style="padding-top:26px">
+      <div class="section-head">
+        <div class="kicker">Workflow</div>
+        <h2>五步闭环：从工作区到可回滚的修改</h2>
+        <p>复刻 Codex 桌面版的工作流：左侧项目 / 线程 / 文件，中间对话与工具调用，右侧 Diff / 终端 / 预览 / 设置。</p>
+      </div>
+      <div class="steps">
+        <div class="step"><h4>选择工作区</h4><p>打开任意文件夹，自动初始化项目级 <code>.chaos</code> 并与全局配置关联。</p></div>
+        <div class="step"><h4>对话下指令</h4><p>选择 Provider 与模型，用自然语言描述任务；流式输出并累计 Token 用量。</p></div>
+        <div class="step"><h4>Agent 调工具</h4><p>只读工具直接执行；写文件与执行命令先生成审批与 Diff 预览。</p></div>
+        <div class="step"><h4>审查并审批</h4><p>在 Monaco Diff 或审批卡片上批准 / 修改后批准 / 拒绝，命令进入终端执行。</p></div>
+        <div class="step"><h4>应用或回滚</h4><p>修改落盘并生成检查点；不满意时一键回滚，全程写入审计日志。</p></div>
+      </div>
+    </section>
+
+    <!-- Download -->
+    <section id="download">
+      <div class="section-head">
+        <div class="kicker">Download</div>
+        <h2>下载 Chaos X Code <span class="mono" data-release="version" style="color:var(--accent-bright)">v0.1.1</span></h2>
+        <p>Windows x64（Windows 10 1809+ / Windows 11）。安装包与绿色版二选一；开发者也可以通过 npm 一行命令获取。</p>
+      </div>
+      <div class="dl-grid">
+        <div class="dl-card featured">
+          <span class="badge">推荐 · 中文深色安装向导</span>
+          <h3>安装包 <span class="mono" style="font-size:12.5px;color:var(--text-sub)" data-release="setupName">ChaosXCode_Setup_v0.1.1.exe</span></h3>
+          <p class="sub">向导式安装，可选“完成后启动 Chaos X Code”与“打开 .chaos 配置目录”；支持静默安装 <code>/S</code>；卸载时可选保留 <code>.chaos</code> 数据。</p>
+          <div class="size" data-release="setupSize">—</div>
+          <a class="btn btn-primary" href="#" data-dl="setup">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            下载安装包
+          </a>
+          <div class="sha">
+            <span class="k">SHA-256</span>
+            <code class="copyable" data-release="setupSha256" data-copy-label="安装包 SHA-256" title="点击复制">—</code>
+          </div>
+        </div>
+        <div class="dl-card">
+          <span class="badge green">免安装</span>
+          <h3>绿色版 <span class="mono" style="font-size:12.5px;color:var(--text-sub)" data-release="zipName">ChaosXCode-windows-x64.zip</span></h3>
+          <p class="sub">解压即用，包含 <code>chaos-x-code.exe</code> 与说明文件。首次启动会在 <code>%USERPROFILE%\.chaos</code> 自动创建配置、日志、缓存与数据库。</p>
+          <div class="size" data-release="zipSize">—</div>
+          <a class="btn" href="#" data-dl="zip">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
+            下载绿色版
+          </a>
+          <div class="sha">
+            <span class="k">SHA-256</span>
+            <code class="copyable" data-release="zipSha256" data-copy-label="绿色版 SHA-256" title="点击复制">—</code>
+          </div>
+        </div>
+        <div class="dl-card">
+          <span class="badge amber">开发者</span>
+          <h3>npm CLI 引导器</h3>
+          <p class="sub">检测平台与架构、校验 SHA-256、下载绿色版到本地目录并启动桌面端；也可直接检查本机环境。</p>
+          <div class="size">Node.js ≥ 18 · Windows x64</div>
+          <a class="btn" href="#cli">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+            查看 CLI 用法
+          </a>
+          <div class="sha">
+            <span class="k">包名</span>
+            <code class="copyable" data-release="npmPackage" data-copy-label="npm 包名" title="点击复制">chaos-x-code</code>
+          </div>
+        </div>
+      </div>
+      <p style="margin:16px 0 0;color:var(--text-faint);font-size:12.5px">
+        下载地址为可配置项：部署时在 <code>download.js</code> 的 <code>CHAOS_RELEASE</code> 中填写你的对象存储 / CDN 直链；
+        若主地址不可用，页面会自动回退到 <a href="#" data-dl="github" id="gh-fallback">GitHub Releases 备用源</a>。
+      </p>
+    </section>
+
+    <!-- CLI -->
+    <section id="cli" style="padding-top:26px">
+      <div class="two-col">
+        <div>
+          <div class="section-head" style="margin-bottom:20px">
+            <div class="kicker">CLI</div>
+            <h2>一行命令，把桌面端装到本机</h2>
+            <p>npm 包只包含引导脚本，不包含源码、密钥或任何开发依赖。首次运行会下载绿色版并做 SHA-256 校验。</p>
+          </div>
+          <div class="cmd-block" data-tabs="cli">
+            <div class="tabs" role="tablist">
+              <button class="tab active" type="button" data-tab="npx">npx 直接运行</button>
+              <button class="tab" type="button" data-tab="global">全局安装</button>
+              <button class="tab" type="button" data-tab="env">仅检查环境</button>
+            </div>
+            <div class="cmd-body">
+              <pre data-cmd="npx">npx chaos-x-code@latest</pre>
+              <pre data-cmd="global" hidden>npm install -g chaos-x-code
+chaos-x-code</pre>
+              <pre data-cmd="env" hidden>npx chaos-x-code@latest --check</pre>
+              <button class="btn copy" type="button" data-copy-cmd>复制</button>
+            </div>
+          </div>
+          <div class="panel" style="margin-top:14px">
+            <h3>CLI 行为说明</h3>
+            <ul>
+              <li><span class="tick">✓</span><span><b>平台检测</b>：仅支持 Windows x64；其他平台给出明确提示并退出。</span></li>
+              <li><span class="tick">✓</span><span><b>缓存优先</b>：已安装且版本一致时直接启动，不重复下载。</span></li>
+              <li><span class="tick">✓</span><span><b>校验与解压</b>：下载 zip 后校验 SHA-256，解压到 <code>%LOCALAPPDATA%\ChaosXCode\bin</code>。</span></li>
+              <li><span class="tick">✓</span><span><b>启动 GUI</b>：以独立进程启动 <code>chaos-x-code.exe</code>，CLI 随即退出。</span></li>
+            </ul>
+          </div>
+        </div>
+        <div>
+          <div class="section-head" style="margin-bottom:20px">
+            <div class="kicker">System requirements</div>
+            <h2>系统要求与快速开始</h2>
+            <p>桌面端体积小、启动快；真实对话需要可用的模型 Provider 与 API Key。</p>
+          </div>
+          <div class="panel">
+            <h3>运行环境</h3>
+            <ul>
+              <li><span class="tick">✓</span><span><b>操作系统</b>：Windows 10 1809 及以上 / Windows 11（x64）。</span></li>
+              <li><span class="tick">✓</span><span><b>WebView2</b>：安装包会自动部署 WebView2 引导程序；绿色版使用系统自带 WebView2 Runtime。</span></li>
+              <li><span class="tick">✓</span><span><b>磁盘与内存</b>：约 150 MB 磁盘空间，建议 4 GB 以上内存。</span></li>
+              <li><span class="tick">✓</span><span><b>可选</b>：Git（用于 Git 状态 / Diff / 回滚）、Node.js ≥ 18（使用 npm CLI 时）。</span></li>
+            </ul>
+          </div>
+          <div class="panel" style="margin-top:14px">
+            <h3>填写 DeepSeek API Key（两种方式）</h3>
+            <ul>
+              <li><span class="tick">1</span><span><b>应用内（推荐）</b>：首次启动点击右上角“未配置密钥”或进入 <b>设置 → DeepSeek</b>，粘贴 Key 并保存；密钥由 Rust 用 AES-256-GCM 加密后存放在 <code>.chaos/vault</code>。</span></li>
+              <li><span class="tick">2</span><span><b>开发模式 .env</b>：复制仓库根目录 <code>.env.example</code> 为 <code>.env</code>，填写 <code>DEEPSEEK_API_KEY</code>（不要提交到 Git）。</span></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Data directory -->
+    <section style="padding-top:26px">
+      <div class="two-col">
+        <div class="panel">
+          <h3><code>.chaos</code> 目录结构</h3>
+          <pre class="tree"><span class="d">%USERPROFILE%\.chaos\</span>
+├─ config.json        <span class="c"># 全局配置（主题、默认 Provider/模型）</span>
+├─ providers.json     <span class="c"># 4 个 Provider 的启用/优先级/凭据引用</span>
+├─ projects.json      <span class="c"># 项目索引</span>
+├─ chaos.db           <span class="c"># SQLite：会话/消息/工具/审批/审计/任务/检查点</span>
+├─ <span class="d">vault\</span>            <span class="c"># AES-256-GCM 加密凭据（master.key + vault.json）</span>
+├─ <span class="d">logs\</span>             <span class="c"># chaos.log 与脱敏导出日志</span>
+├─ <span class="d">cache\</span>            <span class="c"># 可清理缓存（设置中一键清理）</span>
+├─ <span class="d">themes\</span>           <span class="c"># 预留主题目录</span>
+└─ <span class="d">sessions\</span>         <span class="c"># 预留会话快照目录</span>
+
+<span class="d">&lt;工作区&gt;\.chaos\</span>
+└─ project.json       <span class="c"># projectId / name / createdAt / 默认 Provider / 忽略规则</span></pre>
+        </div>
+        <div class="panel">
+          <h3>安全与隐私设计</h3>
+          <ul>
+            <li><span class="tick">✓</span><span><b>请求不经过前端</b>：所有模型请求由 Rust 后端直接发起，Key 仅存在于后端进程内存与加密 vault 中。</span></li>
+            <li><span class="tick">✓</span><span><b>工作区沙箱</b>：文件工具只接受工作区相对路径，拒绝 <code>..</code>、绝对路径、盘符与指向外部的符号链接。</span></li>
+            <li><span class="tick">✓</span><span><b>默认审批</b>：写入文件、修改文件与运行命令默认需要人工批准；只读模式直接拒绝所有变更。</span></li>
+            <li><span class="tick">✓</span><span><b>日志脱敏</b>：导出日志前自动遮蔽 <code>sk-</code>、Bearer、<code>api_key</code> 等凭据模式以及进程环境中的真实 Key。</span></li>
+            <li><span class="tick">✓</span><span><b>第三方桥接风险提示</b>：WorkBuddy 非官方桥接必须勾选授权后才能启用，可随时一键禁用并回退 DeepSeek。</span></li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- Changelog -->
+    <section id="changelog" style="padding-top:26px">
+      <div class="section-head">
+        <div class="kicker">Changelog</div>
+        <h2>更新日志</h2>
+      </div>
+      <div>
+        <div class="log-item">
+          <div class="v">v0.1.1<small>检查更新</small></div>
+          <div>
+            <h4>独立运行修复与 GitHub 更新检查</h4>
+            <ul>
+              <li>修复发布版启动后显示“127.0.0.1 拒绝连接”：生产构建启用 <code>custom-protocol</code>，前端资源完整内嵌到主程序，双击即用、不再依赖本地开发服务器。</li>
+              <li>新增“检查更新”：由 Rust 后端请求 GitHub Releases API 比较版本，展示发布说明与安装包 / 绿色版下载入口。</li>
+              <li>顶部栏更新按钮（有新版时显示绿点）、更新弹窗、设置页「关于与更新」卡片，以及启动后的静默检查。</li>
+            </ul>
+          </div>
+        </div>
+        <div class="log-item">
+          <div class="v">v0.1.0<small>首个版本</small></div>
+          <div>
+            <h4>初始公开版本</h4>
+            <ul>
+              <li>桌面工作台：项目 / 线程 / 文件树 / 对话 / Diff / 终端 / 预览 / 设置三栏布局。</li>
+              <li>Provider 统一架构：DeepSeek 流式对话（含 deepseek-reasoner 思考过程）、Codex 兼容适配器、DSH 与 WorkBuddy 桥接适配器、健康检查与降级。</li>
+              <li>Agent 工具层：read_file、list_files、search_code、git_status、git_diff、rollback，以及需审批的 write_file、apply_patch、run_command。</li>
+              <li>Diff 审查、检查点与回滚、多标签终端、任务队列、SQLite 十张表与审计日志导出。</li>
+              <li>密钥安全：AES-256-GCM vault、.env 支持、日志脱敏；<code>.chaos</code> 全局与项目级自动初始化。</li>
+              <li>中文深色玻璃风 NSIS 安装向导（支持静默 <code>/S</code> 与卸载保留数据）、绿色版 ZIP、npm 引导 CLI 与官网。</li>
+            </ul>
+          </div>
+        </div>
+        <div class="log-item">
+          <div class="v">Roadmap<small>后续计划</small></div>
+          <div>
+            <h4>正在规划</h4>
+            <ul>
+              <li>更多本地桥接协议与工具（测试运行器、LSP 诊断）。</li>
+              <li>主题包与可自定义快捷键。</li>
+              <li>自动更新通道（需代码签名证书）。</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<footer>
+  <div class="container">
+    <div class="foot-brand">
+      <img src="assets/logo.svg" alt="" />
+      <span>Chaos X Code · Windows 桌面 AI 编程工作台</span>
+    </div>
+    <div class="foot-links">
+      <a href="#features">能力</a>
+      <a href="#download">下载</a>
+      <a href="#cli">CLI</a>
+      <a href="#changelog">更新日志</a>
+      <a href="#" data-dl="github">GitHub 备用源</a>
+      <a href="https://www.npmjs.com/package/chaos-x-code" data-dl="npm" target="_blank" rel="noreferrer">npm</a>
+    </div>
+    <div>© 2026 Chaos X Code · MIT License · 本地优先，密钥不出后端</div>
+  </div>
+</footer>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="download.js?v=0.1.1"></script>
+</body>
+</html>

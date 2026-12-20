@@ -1,0 +1,37 @@
+{
+  "name": "chaos-x-code",
+  "version": "0.1.1",
+  "description": "Chaos X Code - Windows desktop AI coding workbench launcher and headless agent CLI. Downloads the verified portable build on first run.",
+  "license": "MIT",
+  "author": "Chaos X Code",
+  "homepage": "https://github.com/chaos-x-code/chaos-x-code#readme",
+  "keywords": [
+    "ai",
+    "coding-agent",
+    "desktop",
+    "tauri",
+    "deepseek",
+    "windows",
+    "cli"
+  ],
+  "bin": {
+    "chaos-x-code": "bin/chaos-x-code.js"
+  },
+  "files": [
+    "bin",
+    "lib",
+    "release.json",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "start": "node bin/chaos-x-code.js",
+    "check": "node bin/chaos-x-code.js --check",
+    "pack:dry": "npm pack --dry-run"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

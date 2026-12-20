@@ -1,0 +1,22 @@
+# Build configuration for this workspace's Rust backend.
+#
+# The toolchain is `stable-x86_64-pc-windows-gnu` (which is also the host
+# toolchain). No `[build] target` is set on purpose: without it Cargo applies
+# the target rustflags below to build scripts and proc-macros as well, so the
+# whole dependency graph uses rust-lld + the self-contained MinGW runtime
+# libraries bundled with the GNU target. No external C toolchain is required.
+#
+# On machines with the standard MSVC Build Tools this file can be removed and
+# the crate built with the MSVC toolchain + a bundled SQLite feature instead.
+
+# libsqlite3-sys looks here for `-lsqlite3`; build.rs places a copy of the
+# system winsqlite3.dll named libsqlite3.dll in this folder (git-ignored).
+[env]
+SQLITE3_LIB_DIR = { value = "apps/desktop/src-tauri/vendor/sqlite", relative = true }
+
+[target.x86_64-pc-windows-gnu]
+linker = "C:/Users/Andy/.rustup/toolchains/stable-x86_64-pc-windows-msvc/lib/rustlib/x86_64-pc-windows-msvc/bin/rust-lld.exe"
+rustflags = [
+  "-C", "linker-flavor=ld.lld",
+  "-C", "link-self-contained=yes",
+]

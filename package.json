@@ -1,0 +1,21 @@
+{
+  "name": "chaos-x-code-workspace",
+  "version": "0.1.1",
+  "private": true,
+  "description": "Chaos X Code - Windows desktop AI coding workbench and local coding agent",
+  "license": "MIT",
+  "scripts": {
+    "dev": "npm --prefix apps/desktop run dev",
+    "build": "npm --prefix apps/desktop run build",
+    "preview": "npm --prefix apps/desktop run preview",
+    "tauri": "npm --prefix apps/desktop run tauri",
+    "tauri:dev": "npm --prefix apps/desktop run tauri dev",
+    "tauri:build": "npm --prefix apps/desktop run tauri build",
+    "cli:link": "npm --prefix packages/cli link",
+    "app:build": "node scripts/build-app.mjs",
+    "installer:build": "node scripts/build-installer.mjs",
+    "release:pack": "node scripts/pack-release.mjs",
+    "release": "node scripts/build-installer.mjs && node scripts/pack-release.mjs",
+    "website:serve": "npx --yes serve website -l 4174"
+  }
+}

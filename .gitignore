@@ -1,0 +1,49 @@
+# Dependencies / build outputs
+node_modules/
+dist/
+build/
+target/
+out/
+release/
+*.tsbuildinfo
+.vite/
+apps/desktop/src-tauri/gen/
+
+# Secrets - NEVER commit
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Chaos X Code private data
+.chaos/
+**/.chaos/
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Logs
+*.log
+npm-debug.log*
+
+# Packaged artifacts
+*.exe
+*.msi
+*.zip
+!packages/cli/**/*.zip
+apps/desktop/src-tauri/nsis/_generated/
+
+# Local build helpers (NSIS toolchain copy, windres shim output, test scratch)
+.tmp-*/
+.tmp-*
+apps/desktop/src-tauri/vendor/
+# Downloaded at build time: copy of the system winsqlite3.dll renamed to libsqlite3.dll
+
+# Workspace / agent metadata
+.workbuddy/
+.dsh-project-memory/
