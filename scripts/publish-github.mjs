@@ -43,7 +43,9 @@ const API_IPS = [
   "140.82.114.6",
   "20.205.243.168",
 ].filter(Boolean);
-const UPLOAD_IPS = [process.env.GITHUB_UPLOAD_IP, ...API_IPS].filter(Boolean);
+// uploads.github.com 是独立的上传入口（CNAME → alambic-origin.githubusercontent.com），
+// 与 api.github.com 不共用地址：用 API 的 IP 上传会得到 404。真实地址排在前面。
+const UPLOAD_IPS = [process.env.GITHUB_UPLOAD_IP, "20.205.243.161", ...API_IPS].filter(Boolean);
 
 function fail(msg) {
   console.error("✗ " + msg);
@@ -376,16 +378,20 @@ function collectReleaseAssets() {
 
 function uploadAsset(releaseId, asset) {
   const url = `https://uploads.github.com/repos/${OWNER}/${REPO}/releases/${releaseId}/assets?name=${encodeURIComponent(asset.name)}`;
-  const r = curlWithFallback(
-    url,
-    {
-      method: "POST",
-      headers: [`Content-Type: ${asset.type}`, `Content-Length: ${asset.size}`],
-      bodyFile: asset.file,
-      timeout: 300,
-    },
-    UPLOAD_IPS
-  );
+  const base = {
+    method: "POST",
+    headers: [`Content-Type: ${asset.type}`, `Content-Length: ${asset.size}`],
+    bodyFile: asset.file,
+    timeout: 300,
+  };
+  // 先试系统默认解析，再依次直连候选 IP；上传入口对错误的 IP 可能返回 404，继续换下一个。
+  let r = { status: 0, text: "", error: "无候选地址" };
+  for (const ip of [null, ...UPLOAD_IPS]) {
+    r = ip
+      ? curlOnce(url, { ...base, resolveHost: "uploads.github.com", resolveIp: ip })
+      : curlOnce(url, base);
+    if (r.status && r.status !== 404) break;
+  }
   if (!r.status) fail(`上传 ${asset.name} 失败：${r.error || "无响应"}`);
   let data = null;
   try {
