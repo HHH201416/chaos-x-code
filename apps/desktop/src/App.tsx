@@ -8,6 +8,8 @@ import { StatusBar } from "./components/StatusBar";
 import { SettingsModal } from "./components/SettingsModal";
 import { UpdateModal } from "./components/UpdateModal";
 import { UpdateOverlay } from "./components/UpdateOverlay";
+import { ResourceCenter } from "./components/ResourceCenter";
+import { AccountModal } from "./components/AccountModal";
 import { Toasts } from "./components/Toasts";
 import { LogoMark } from "./components/Logo";
 
@@ -43,6 +45,14 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // In-app automation scheduler: every 30s checks enabled automations whose interval elapsed.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      void useApp.getState().runDueAutomations();
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   if (!ready) return <BootScreen />;
 
   return (
@@ -57,6 +67,8 @@ export default function App() {
       <SettingsModal />
       <UpdateModal />
       <UpdateOverlay />
+      <ResourceCenter />
+      <AccountModal />
       <Toasts />
     </div>
   );

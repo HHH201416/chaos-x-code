@@ -2,7 +2,8 @@
 
 export type ProviderId = "deepseek" | "codex" | "dsh" | "workbuddy";
 export type ApprovalMode = "approval" | "read-only" | "auto";
-export type WorkbenchTab = "diff" | "terminal" | "preview" | "settings";
+export type ChatMode = "ask" | "build" | "plan" | "goal";
+export type WorkbenchTab = "files" | "diff" | "terminal" | "todos" | "settings" | "preview";
 
 export interface ModelInfo {
   id: string;
@@ -58,6 +59,9 @@ export interface ChaosPaths {
   themesDir: string;
   sessionsDir: string;
   databaseFile: string;
+  accountFile?: string;
+  syncStateFile?: string;
+  outboxDir?: string;
   created: boolean;
 }
 
@@ -141,6 +145,7 @@ export interface Message {
   createdAt: string;
   pending?: boolean;
   error?: boolean;
+  reasoningMs?: number | null;
   usage?: { promptTokens: number; completionTokens: number } | null;
 }
 
@@ -275,6 +280,7 @@ export interface AuditLog {
 
 export interface AppSettings {
   approvalMode: ApprovalMode;
+  chatMode: ChatMode;
   commandWhitelist: string[];
   workspaceRestriction: boolean;
   defaultProvider: string;
@@ -353,4 +359,69 @@ export interface Toast {
   kind: "info" | "success" | "error" | "warning";
   title: string;
   message?: string;
+}
+
+
+// ---------- v0.1.4: todos / knowledge / automations / account & sync ----------
+
+export type TodoPriority = "low" | "medium" | "high";
+
+export interface Todo {
+  id: string;
+  title: string;
+  notes: string;
+  priority: TodoPriority;
+  dueAt: string | null;
+  completed: boolean;
+  threadId: string | null;
+  projectId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface KnowledgeNote {
+  id: string;
+  title: string;
+  content: string;
+  tags: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Automation {
+  id: string;
+  name: string;
+  prompt: string;
+  intervalMinutes: number;
+  enabled: boolean;
+  lastRunAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AccountInfo {
+  id: string;
+  email: string;
+  displayName: string;
+  createdAt: string;
+  lastLoginAt: string | null;
+  loggedIn: boolean;
+  syncDir: string;
+  syncEndpoint: string;
+}
+
+export interface SyncState {
+  status: string;
+  lastSyncAt: string | null;
+  lastResult: string | null;
+  revision: number;
+  syncedCounts: Record<string, number>;
+  snapshotPath: string;
+  syncDir: string;
+}
+
+export interface SyncResult {
+  ok: boolean;
+  message: string;
+  state: SyncState;
 }

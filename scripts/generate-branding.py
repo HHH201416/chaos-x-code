@@ -148,11 +148,11 @@ def sidebar_image():
     center_text(122, "Chaos X Code", load_font(17, bold=True), (243, 244, 246, 255))
     center_text(147, "桌面 AI 编程工作台", load_font(10, cjk=True), (148, 163, 184, 255))
     chip_font = load_font(9, bold=True)
-    bb = d.textbbox((0, 0), "v0.1.3  ·  WINDOWS x64", font=chip_font)
+    bb = d.textbbox((0, 0), "v0.1.4  ·  WINDOWS x64", font=chip_font)
     tw = bb[2] - bb[0]
     cx = (w - tw) / 2
     d.rounded_rectangle([cx - 9, 166, cx + tw + 9, 182], radius=8, fill=(59, 130, 246, 38), outline=(96, 165, 250, 90), width=1)
-    d.text((cx, 169), "v0.1.3  ·  WINDOWS x64", font=chip_font, fill=(147, 197, 253, 255))
+    d.text((cx, 169), "v0.1.4  ·  WINDOWS x64", font=chip_font, fill=(147, 197, 253, 255))
 
     d.line([28, 197, w - 28, 197], fill=(255, 255, 255, 22), width=1)
     feats = [
@@ -177,7 +177,7 @@ def header_image():
     logo = draw_logo(128).resize((30, 30), Image.LANCZOS)
     img.alpha_composite(logo, (10, 13))
     d.text((46, 11), "Chaos X Code", font=load_font(11, bold=True), fill=(243, 244, 246, 255))
-    d.text((46, 26), "Setup  ·  v0.1.3", font=load_font(8), fill=(148, 163, 184, 255))
+    d.text((46, 26), "Setup  ·  v0.1.4", font=load_font(8), fill=(148, 163, 184, 255))
     d.text((46, 37), "com.chaosxcode.app", font=load_font(7), fill=(100, 116, 139, 255))
     return img.convert("RGB")
 

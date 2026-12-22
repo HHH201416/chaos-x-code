@@ -272,6 +272,11 @@ export function SettingsPanel() {
   const setUpdateModalOpen = useApp((s) => s.setUpdateModalOpen);
   const openUpdateUrl = useApp((s) => s.openUpdateUrl);
   const startUpdateInstall = useApp((s) => s.startUpdateInstall);
+  const account = useApp((s) => s.account);
+  const syncState = useApp((s) => s.syncState);
+  const setAccountModalOpen = useApp((s) => s.setAccountModalOpen);
+  const syncNow = useApp((s) => s.syncNow);
+  const syncBusy = useApp((s) => s.syncBusy);
   const [whitelist, setWhitelist] = useState(settings.commandWhitelist.join("\n"));
   const [showAudits, setShowAudits] = useState(false);
 
@@ -318,26 +323,36 @@ export function SettingsPanel() {
         <span className="section-label">模式与安全</span>
       </div>
       <div className="card p-2.5">
-        <div className="mb-1.5 text-[11.5px] font-medium text-[var(--text-main)]">审批模式</div>
+        <div className="mb-1.5 flex items-center gap-2 text-[11.5px] font-medium text-[var(--text-main)]">
+          对话模式
+          <span className="ml-auto text-[10.5px] font-normal text-[var(--text-faint)]">Ask / Build / Plan / Goal</span>
+        </div>
         <div className="seg w-full">
           {(
             [
-              { v: "approval", label: "审批", hint: "写入与命令需人工批准" },
-              { v: "read-only", label: "只读", hint: "禁止一切写入与命令" },
-              { v: "auto", label: "自动", hint: "自动批准并记录审计" },
+              { v: "ask", label: "Ask", hint: "只读问答，不改文件" },
+              { v: "build", label: "Build", hint: "可调用工具，写入与命令需审批" },
+              { v: "plan", label: "Plan", hint: "先给计划，不直接改文件" },
+              { v: "goal", label: "Goal", hint: "自主多步执行，关键操作仍需审批" },
             ] as const
           ).map((o) => (
-            <button key={o.v} type="button" title={o.hint} className={`seg-item flex-1 justify-center ${settings.approvalMode === o.v ? "active" : ""}`} onClick={() => void updateSettings({ approvalMode: o.v })}>
+            <button key={o.v} type="button" title={o.hint} className={`seg-item flex-1 justify-center ${settings.chatMode === o.v ? "active" : ""}`} onClick={() => void updateSettings({ chatMode: o.v })}>
               {o.label}
             </button>
           ))}
         </div>
         <div className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-faint)]">
-          {settings.approvalMode === "approval"
-            ? "Agent 模式：只读工具自动执行；写入文件、修改文件与运行命令必须经你批准，批准前展示 Diff 或命令全文。"
-            : settings.approvalMode === "read-only"
-              ? "只读模式：仅允许读取、搜索与查看 Git；任何写入或命令调用都会被拒绝。"
-              : "自动模式：工具调用自动批准执行，无需逐次确认；每次操作都会写入审计日志并保留检查点供回滚。"}
+          {settings.chatMode === "ask"
+            ? "Ask：只开放只读工具，禁止写入文件与执行命令，适合问答与代码解读。"
+            : settings.chatMode === "plan"
+              ? "Plan：只开放只读工具，Agent 先调研并输出分步实施计划，不直接改文件。"
+              : settings.chatMode === "goal"
+                ? "Goal：围绕目标自主多步执行，不限制工具调用轮次；写入文件与命令仍需你审批。"
+                : "Build：可调用全部工具；写入文件、修改文件与运行命令必须经你审批，批准前展示 Diff 或命令全文。"}
+        </div>
+        <div className="mt-2 rounded-[8px] border border-[var(--border)] bg-black/20 px-2.5 py-1.5 text-[10.5px] leading-relaxed text-[var(--text-faint)]">
+          当前生效审批策略：<span className="mono text-[var(--text-sub)]">{settings.approvalMode}</span>
+          （Ask / Plan 强制只读；Build / Goal 强制审批，不允许自动放行写入与命令）。
         </div>
 
         <div className="my-2.5 h-px bg-[var(--border)]" />
@@ -372,6 +387,38 @@ export function SettingsPanel() {
         </div>
       </div>
 
+      {/* Account & sync */}
+      <div className="mb-2 mt-4 flex items-center gap-2">
+        <ShieldCheck size={13.5} className="text-[var(--accent-bright)]" />
+        <span className="section-label">账号与云同步</span>
+      </div>
+      <div className="card p-2.5">
+        <div className="flex items-center gap-2">
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[12px] font-medium text-[var(--text-main)]">
+              {account?.loggedIn ? `已登录：${account.displayName || account.email}` : account?.email ? `已注册未登录：${account.email}` : "尚未登录"}
+            </span>
+            <span className="mt-0.5 block truncate text-[10.5px] text-[var(--text-faint)]">
+              同步 projects / threads / messages / todos / settings；不同步 API Key、vault、.env 与代码工作区
+            </span>
+          </span>
+          <button type="button" className="btn btn-sm flex-shrink-0" onClick={() => setAccountModalOpen(true)}>
+            <ExternalLink size={12.5} />
+            {account?.loggedIn ? "账号管理" : "登录 / 注册"}
+          </button>
+        </div>
+        <div className="mt-2 flex items-center gap-2">
+          <span className={`chip !h-[20px] !px-2 !text-[10px] ${syncState?.status === "synced" ? "chip-success" : ""}`}>
+            {syncState?.status === "synced" ? `已同步 rev ${syncState.revision}` : "待同步"}
+          </span>
+          <span className="truncate text-[10.5px] text-[var(--text-faint)]">{syncState?.lastSyncAt ? `上次同步 ${formatTime(syncState.lastSyncAt)}` : "尚未同步"}</span>
+          <button type="button" className="btn btn-primary btn-sm ml-auto !h-[26px]" disabled={!account?.loggedIn || syncBusy} onClick={() => void syncNow()} title={account?.loggedIn ? "立即同步" : "请先登录"}>
+            <RefreshCw size={12} className={syncBusy ? "spin" : ""} />
+            立即同步
+          </button>
+        </div>
+      </div>
+
       {/* Maintenance */}
       <div className="mb-2 mt-4 flex items-center gap-2">
         <Wrench size={13.5} className="text-[#fcd34d]" />
@@ -386,7 +433,7 @@ export function SettingsPanel() {
           <div className="mono selectable break-all text-[11px] leading-relaxed text-[var(--text-main)]">{chaosPaths?.root || "加载中…"}</div>
           {chaosPaths && (
             <div className="mt-1 text-[10.5px] text-[var(--text-faint)]">
-              config.json · providers.json · projects.json · vault/ · logs/ · sessions/ · cache/
+              config.json · providers.json · projects.json · account.json · sync_state.json · vault/ · logs/ · sessions/ · cache/ · sync/ · outbox/
             </div>
           )}
         </div>

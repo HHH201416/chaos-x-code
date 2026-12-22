@@ -61,6 +61,7 @@ pub fn run() {
             commands::agent::tool_preview,
             commands::agent::tool_execute,
             commands::agent::approval_list,
+            commands::agent::tool_call_list,
             commands::agent::approval_decide,
             commands::agent::checkpoint_list,
             commands::agent::rollback,
@@ -85,6 +86,26 @@ pub fn run() {
             commands::update::update_check,
             commands::update::update_open,
             commands::update::update_install,
+            // v0.1.4: todos / knowledge / automations
+            commands::features::todo_list,
+            commands::features::todo_create,
+            commands::features::todo_update,
+            commands::features::todo_delete,
+            commands::features::knowledge_list,
+            commands::features::knowledge_save,
+            commands::features::knowledge_delete,
+            commands::features::automation_list,
+            commands::features::automation_save,
+            commands::features::automation_delete,
+            commands::features::automation_mark_run,
+            // account & cloud sync
+            commands::features::account_get,
+            commands::features::account_register,
+            commands::features::account_login,
+            commands::features::account_logout,
+            commands::features::account_update_sync,
+            commands::features::sync_status,
+            commands::features::sync_now,
         ])
         .run(tauri::generate_context!())
         .expect("Chaos X Code 运行时错误");

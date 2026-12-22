@@ -1,4 +1,4 @@
-import { Activity, Cpu, GitBranch, Loader2, Wifi, WifiOff, Zap } from "lucide-react";
+import { Activity, Cloud, CloudOff, Cpu, GitBranch, Loader2, RefreshCw, Wifi, WifiOff, Zap } from "lucide-react";
 import { useApp } from "../stores/useApp";
 import { formatNumber } from "../services/format";
 
@@ -9,17 +9,36 @@ export function StatusBar() {
   const selectedModel = useApp((s) => s.selectedModel);
   const tokens = useApp((s) => s.tokens);
   const activeThreadId = useApp((s) => s.activeThreadId);
+  const messagesMap = useApp((s) => s.messages);
   const runningThreads = useApp((s) => s.runningThreads);
   const waitingApprovals = useApp((s) => s.waitingApprovals);
   const tasks = useApp((s) => s.tasks);
   const appVersion = useApp((s) => s.appVersion);
   const previewMode = useApp((s) => s.previewMode);
   const ready = useApp((s) => s.ready);
+  const settings = useApp((s) => s.settings);
+  const account = useApp((s) => s.account);
+  const syncState = useApp((s) => s.syncState);
+  const syncBusy = useApp((s) => s.syncBusy);
+  const syncNow = useApp((s) => s.syncNow);
+  const setAccountModalOpen = useApp((s) => s.setAccountModalOpen);
+  const updateInfo = useApp((s) => s.updateInfo);
+  const updateChecking = useApp((s) => s.updateChecking);
+  const checkUpdate = useApp((s) => s.checkUpdate);
+  const setUpdateModalOpen = useApp((s) => s.setUpdateModalOpen);
 
   const provider = providers.find((p) => p.id === selectedProviderId);
   const running = !!(activeThreadId && runningThreads[activeThreadId]);
   const waiting = !!(activeThreadId && waitingApprovals[activeThreadId]);
+  const activeMsgs = activeThreadId ? messagesMap[activeThreadId] || [] : [];
+  const turns = activeMsgs.filter((m) => m.role === "user").length;
   const activeTasks = tasks.filter((t) => t.status === "running" || t.status === "waiting_approval").length;
+
+  // Context usage: last request prompt tokens when available, otherwise a rough char/4 estimate.
+  const approxContext = Math.ceil(activeMsgs.reduce((n, m) => n + m.content.length + (m.reasoning?.length || 0), 0) / 4);
+  const contextTokens = tokens.context > 0 ? tokens.context : approxContext;
+  const contextWindow = 128_000;
+  const contextPercent = Math.min(100, Math.round((contextTokens / contextWindow) * 100));
 
   let taskLabel = "空闲";
   let taskDot = "bg-white/25";
@@ -43,56 +62,103 @@ export function StatusBar() {
     }
   }
 
+  const loggedIn = !!account?.loggedIn;
+  const syncText = syncBusy ? "同步中…" : !loggedIn ? "未登录" : syncState?.status === "synced" ? `已同步${syncState.revision ? ` r${syncState.revision}` : ""}` : "待同步";
+
   return (
     <footer
-      className="relative z-10 flex h-[32px] flex-shrink-0 items-center gap-3 px-3 text-[11.5px] text-[var(--text-sub)]"
-      style={{ borderTop: "1px solid var(--border)", background: "rgba(9,13,21,0.78)", backdropFilter: "blur(12px)" }}
+      className="relative z-10 flex h-[32px] flex-shrink-0 items-center gap-3 px-3 text-[11px] text-[var(--text-sub)]"
+      style={{ borderTop: "1px solid var(--border)", background: "rgba(9,13,21,0.8)", backdropFilter: "blur(12px)" }}
     >
-      <div className="flex items-center gap-1.5 min-w-0" title={git?.isRepo ? "当前 Git 分支" : "当前工作区不是 Git 仓库"}>
+      {/* Git branch */}
+      <div className="hidden min-w-0 items-center gap-1.5 xl:flex" title={git?.isRepo ? "当前 Git 分支" : "当前工作区不是 Git 仓库"}>
         <GitBranch size={13} className={git?.isRepo ? "text-[var(--accent-bright)]" : "text-[var(--text-faint)]"} />
-        <span className="truncate max-w-[120px] text-[var(--text-main)]">{git?.isRepo ? git.branch : "未初始化 Git"}</span>
-        {git?.isRepo && git.files.length > 0 && (
-          <span className="chip !h-[17px] !px-1.5 !text-[10px] !text-[#fcd34d]" style={{ background: "var(--warning-soft)", borderColor: "rgba(245,158,11,0.28)" }}>
-            {git.files.length} 处改动
-          </span>
-        )}
+        <span className="max-w-[110px] truncate text-[var(--text-main)]">{git?.isRepo ? git.branch : "未初始化 Git"}</span>
+        {git?.isRepo && git.files.length > 0 && <span className="text-[10px] text-[#fcd34d]">{git.files.length} 处改动</span>}
+        <span className="mx-0.5 h-3.5 w-px bg-[var(--border)]" />
       </div>
 
-      <span className="h-3.5 w-px bg-[var(--border)]" />
-
-      <div className="flex items-center gap-1.5 min-w-0" title="当前 Provider / 模型">
-        <Cpu size={13} className="text-[var(--accent-bright)]" />
-        <span className="truncate max-w-[90px]">{provider?.name || "—"}</span>
+      {/* Model / provider */}
+      <div className="flex min-w-0 items-center gap-1.5" title="当前 Provider / 模型（新请求生效）">
+        <Cpu size={13} className="flex-shrink-0 text-[var(--accent-bright)]" />
+        <span className="max-w-[84px] truncate">{provider?.name || "—"}</span>
         <span className="text-[var(--text-faint)]">/</span>
-        <span className="truncate max-w-[130px] font-mono text-[11px] text-[var(--text-main)]">{selectedModel || "—"}</span>
+        <span className="max-w-[120px] truncate font-mono text-[10.5px] text-[var(--text-main)]">{selectedModel || "—"}</span>
       </div>
 
       <span className="h-3.5 w-px bg-[var(--border)]" />
 
-      <div className="flex items-center gap-1.5" title="累计 Token 用量（输入 / 输出）">
+      {/* Context usage */}
+      <div className="flex items-center gap-1.5" title={`上下文占用约 ${formatNumber(contextTokens)} / ${formatNumber(contextWindow)} tokens（按最近一次请求用量或消息长度估算）`}>
+        <span className="font-mono text-[10px] text-[var(--text-faint)]">上下文</span>
+        <span className="relative h-[5px] w-[42px] overflow-hidden rounded-full bg-white/[0.08]">
+          <span className={`absolute inset-y-0 left-0 rounded-full ${contextPercent > 80 ? "bg-[var(--warning)]" : "bg-[var(--accent)]"}`} style={{ width: `${Math.max(3, contextPercent)}%` }} />
+        </span>
+        <span className={`font-mono text-[10.5px] ${contextPercent > 80 ? "text-[#fcd34d]" : "text-[var(--text-main)]"}`}>{contextPercent}%</span>
+      </div>
+
+      <span className="hidden h-3.5 w-px bg-[var(--border)] md:block" />
+
+      {/* Token usage */}
+      <div className="hidden items-center gap-1.5 md:flex" title="累计 Token 用量（输入 / 输出）">
         <Zap size={13} className="text-[#fcd34d]" />
-        <span className="font-mono text-[11px]">
-          {formatNumber(tokens.prompt)} <span className="text-[var(--text-faint)]">in</span> / {formatNumber(tokens.completion)}{" "}
-          <span className="text-[var(--text-faint)]">out</span>
+        <span className="font-mono text-[10.5px]">
+          {formatNumber(tokens.prompt)} <span className="text-[var(--text-faint)]">in</span> / {formatNumber(tokens.completion)} <span className="text-[var(--text-faint)]">out</span>
         </span>
       </div>
 
-      <span className="h-3.5 w-px bg-[var(--border)]" />
+      <span className="hidden h-3.5 w-px bg-[var(--border)] md:block" />
 
-      <div className="flex items-center gap-2" title="Agent 任务状态">
+      {/* Turn / status */}
+      <div className="flex flex-shrink-0 items-center gap-1.5" title={`当前对话模式：${settings.chatMode} · 轮次 ${turns} · Agent 状态`}>
         <span className={`dot ${taskDot}`} />
-        <span className="flex items-center gap-1">
-          <Activity size={12.5} className="text-[var(--text-faint)]" />
-          {taskLabel}
+        <Activity size={12.5} className="hidden text-[var(--text-faint)] sm:inline" />
+        <span>
+          第 {turns} 轮 · {taskLabel}
         </span>
-        {activeTasks > 0 && <span className="chip !h-[17px] !px-1.5 !text-[10px] !text-[#93c5fd]">{activeTasks} 个任务</span>}
+        {activeTasks > 0 && <span className="text-[10px] text-[#93c5fd]">· {activeTasks} 个任务</span>}
       </div>
 
-      <div className="ml-auto flex items-center gap-3">
+      <div className="ml-auto flex flex-shrink-0 items-center gap-3">
+        {/* Sync */}
+        <button
+          type="button"
+          className="flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[10.5px] transition-colors hover:bg-white/[0.06] hover:text-[var(--text-main)]"
+          title={loggedIn ? (syncState?.lastResult || "点击立即同步（projects / threads / messages / todos / settings）") : "未登录：点击登录或注册账号"}
+          onClick={() => {
+            if (!loggedIn) setAccountModalOpen(true);
+            else void syncNow();
+          }}
+        >
+          {loggedIn ? <Cloud size={13} className={syncState?.status === "synced" ? "text-[#86efac]" : "text-[#fcd34d]"} /> : <CloudOff size={13} className="text-[var(--text-faint)]" />}
+          <span>{syncText}</span>
+          {syncBusy && <RefreshCw size={11} className="spin" />}
+        </button>
+
+        {/* Update status */}
+        <button
+          type="button"
+          className="flex items-center gap-1.5 rounded-md px-1.5 py-0.5 transition-colors hover:bg-white/[0.06] hover:text-[var(--text-main)]"
+          title={updateInfo?.hasUpdate ? `发现新版本 v${updateInfo.latestVersion}，点击查看` : "点击检查更新（GitHub Releases）"}
+          onClick={() => {
+            setUpdateModalOpen(true);
+            void checkUpdate({ silent: true });
+          }}
+        >
+          {updateChecking ? (
+            <Loader2 size={12.5} className="spin" />
+          ) : updateInfo?.hasUpdate ? (
+            <span className="h-[6px] w-[6px] rounded-full bg-[#22c55e] shadow-[0_0_6px_rgba(34,197,94,0.9)]" />
+          ) : null}
+          <span className="font-mono text-[10.5px] text-[var(--text-faint)]">v{appVersion}</span>
+          {updateInfo?.hasUpdate && <span className="text-[10.5px] text-[#86efac]">可更新 v{updateInfo.latestVersion}</span>}
+          {!updateInfo && !updateChecking && <span className="hidden lg:inline">检查更新</span>}
+        </button>
+
         {previewMode ? (
-          <span className="flex items-center gap-1.5 text-[#fcd34d]" title="当前在普通浏览器中预览界面，未连接 Rust 桌面后端">
+          <span className="hidden items-center gap-1.5 text-[#fcd34d] lg:flex" title="当前在普通浏览器中预览界面，未连接 Rust 桌面后端">
             <WifiOff size={13} />
-            浏览器预览模式
+            预览模式
           </span>
         ) : !ready ? (
           <span className="flex items-center gap-1.5">
@@ -100,12 +166,11 @@ export function StatusBar() {
             连接后端…
           </span>
         ) : (
-          <span className="flex items-center gap-1.5 text-[#86efac]" title="已连接 Rust 桌面后端（SQLite / Vault / PTY 代理）">
+          <span className="hidden items-center gap-1.5 text-[#86efac] lg:flex" title="已连接 Rust 桌面后端（SQLite / Vault / 工具沙箱）">
             <Wifi size={13} />
             后端已连接
           </span>
         )}
-        <span className="font-mono text-[10.5px] text-[var(--text-faint)]">Chaos X Code v{appVersion}</span>
       </div>
     </footer>
   );

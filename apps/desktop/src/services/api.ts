@@ -3,10 +3,17 @@
 import { call, isTauriRuntime, onEvent } from "./bridge";
 import { mockApi } from "./mock";
 import type {
+  AccountInfo,
   AppSettings,
   Approval,
   AuditLog,
+  Automation,
   ChaosPaths,
+  KnowledgeNote,
+  SyncResult,
+  SyncState,
+  Todo,
+  TodoPriority,
   ChatDone,
   Checkpoint,
   CommandResult,
@@ -23,6 +30,7 @@ import type {
   Task,
   Thread,
   ThreadToolCall,
+  ToolCallRecord,
   ToolPreview,
   ToolResult,
   UpdateInfo,
@@ -220,7 +228,7 @@ export const api = {
   messageAppend(m: Partial<Message> & { threadId: string; role: Message["role"]; content: string }): Promise<Message> {
     return isDesktop ? call("message_append", { message: m }) : mockApi.messageAppend(m);
   },
-  messageUpdate(args: { id: string; threadId: string; content?: string; reasoning?: string; toolCalls?: ThreadToolCall[]; pending?: boolean; error?: boolean }): Promise<void> {
+  messageUpdate(args: { id: string; threadId: string; content?: string; reasoning?: string; toolCalls?: ThreadToolCall[]; pending?: boolean; error?: boolean; reasoningMs?: number | null }): Promise<void> {
     return isDesktop ? call("message_update", args) : mockApi.messageUpdate(args);
   },
   messageDeleteFrom(args: { threadId: string; fromMessageId: string }): Promise<void> {
@@ -236,6 +244,9 @@ export const api = {
   },
   approvalList(threadId?: string): Promise<Approval[]> {
     return isDesktop ? call("approval_list", { threadId: threadId ?? null }) : mockApi.approvalList(threadId);
+  },
+  toolCallList(threadId?: string): Promise<ToolCallRecord[]> {
+    return isDesktop ? call("tool_call_list", { threadId: threadId ?? null }) : mockApi.toolCallList(threadId);
   },
   approvalDecide(args: { approvalId: string; decision: Approval["status"]; modifiedArgs?: Record<string, unknown> }): Promise<Approval> {
     return isDesktop ? call("approval_decide", args) : mockApi.approvalDecide(args);
@@ -292,6 +303,64 @@ export const api = {
   settingsSet(settings: AppSettings): Promise<AppSettings> {
     return isDesktop ? call("settings_set", { settings }) : mockApi.settingsSet({ settings });
   },
+  // ---------- v0.1.4: todos / knowledge / automations ----------
+  todoList(): Promise<Todo[]> {
+    return isDesktop ? call("todo_list") : mockApi.todoList();
+  },
+  todoCreate(args: { title: string; notes?: string; priority?: TodoPriority; dueAt?: string | null; threadId?: string | null; projectId?: string | null }): Promise<Todo> {
+    return isDesktop ? call("todo_create", args) : mockApi.todoCreate(args);
+  },
+  todoUpdate(args: { id: string; title?: string; notes?: string; priority?: TodoPriority; dueAt?: string | null; completed?: boolean; threadId?: string | null }): Promise<Todo> {
+    return isDesktop ? call("todo_update", args) : mockApi.todoUpdate(args);
+  },
+  todoDelete(id: string): Promise<void> {
+    return isDesktop ? call("todo_delete", { id }) : mockApi.todoDelete(id);
+  },
+  knowledgeList(): Promise<KnowledgeNote[]> {
+    return isDesktop ? call("knowledge_list") : mockApi.knowledgeList();
+  },
+  knowledgeSave(args: { id?: string | null; title: string; content: string; tags?: string[] }): Promise<KnowledgeNote> {
+    return isDesktop ? call("knowledge_save", args) : mockApi.knowledgeSave(args);
+  },
+  knowledgeDelete(id: string): Promise<void> {
+    return isDesktop ? call("knowledge_delete", { id }) : mockApi.knowledgeDelete(id);
+  },
+  automationList(): Promise<Automation[]> {
+    return isDesktop ? call("automation_list") : mockApi.automationList();
+  },
+  automationSave(args: { id?: string | null; name: string; prompt: string; intervalMinutes?: number; enabled?: boolean }): Promise<Automation> {
+    return isDesktop ? call("automation_save", args) : mockApi.automationSave(args);
+  },
+  automationDelete(id: string): Promise<void> {
+    return isDesktop ? call("automation_delete", { id }) : mockApi.automationDelete(id);
+  },
+  automationMarkRun(id: string): Promise<Automation> {
+    return isDesktop ? call("automation_mark_run", { id }) : mockApi.automationMarkRun(id);
+  },
+
+  // ---------- account & cloud sync ----------
+  accountGet(): Promise<AccountInfo> {
+    return isDesktop ? call("account_get") : mockApi.accountGet();
+  },
+  accountRegister(args: { email: string; password: string; displayName?: string }): Promise<AccountInfo> {
+    return isDesktop ? call("account_register", args) : mockApi.accountRegister(args);
+  },
+  accountLogin(args: { email: string; password: string }): Promise<AccountInfo> {
+    return isDesktop ? call("account_login", args) : mockApi.accountLogin(args);
+  },
+  accountLogout(): Promise<AccountInfo> {
+    return isDesktop ? call("account_logout") : mockApi.accountLogout();
+  },
+  accountUpdateSync(args: { syncDir?: string; syncEndpoint?: string }): Promise<AccountInfo> {
+    return isDesktop ? call("account_update_sync", args) : mockApi.accountUpdateSync(args);
+  },
+  syncStatus(): Promise<SyncState> {
+    return isDesktop ? call("sync_status") : mockApi.syncStatus();
+  },
+  syncNow(): Promise<SyncResult> {
+    return isDesktop ? call("sync_now") : mockApi.syncNow();
+  },
+
   auditList(limit = 50): Promise<AuditLog[]> {
     return isDesktop ? call("audit_list", { limit }) : mockApi.auditList(limit);
   },

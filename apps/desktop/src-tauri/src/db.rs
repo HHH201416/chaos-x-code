@@ -52,7 +52,8 @@ CREATE TABLE IF NOT EXISTS messages (
   reasoning TEXT,
   tool_calls TEXT,
   tool_call_id TEXT,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  reasoning_ms INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(thread_id);
 CREATE TABLE IF NOT EXISTS tool_calls (
@@ -105,6 +106,36 @@ CREATE TABLE IF NOT EXISTS tasks (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS todos (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  notes TEXT NOT NULL DEFAULT '',
+  priority TEXT NOT NULL DEFAULT 'medium',
+  due_at TEXT,
+  completed INTEGER NOT NULL DEFAULT 0,
+  thread_id TEXT,
+  project_id TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS knowledge_notes (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  content TEXT NOT NULL DEFAULT '',
+  tags TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS automations (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  prompt TEXT NOT NULL,
+  interval_minutes INTEGER NOT NULL DEFAULT 0,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  last_run_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS checkpoints (
   id TEXT PRIMARY KEY,
   thread_id TEXT,
@@ -127,6 +158,8 @@ pub fn open_db(path: &Path) -> Result<Connection, String> {
     conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;")
         .map_err(|e| e.to_string())?;
     conn.execute_batch(SCHEMA).map_err(|e| format!("初始化数据库表失败：{}", e))?;
+    // Lightweight migrations for databases created by older versions.
+    let _ = conn.execute("ALTER TABLE messages ADD COLUMN reasoning_ms INTEGER", []);
     seed(&conn)?;
     Ok(conn)
 }
@@ -149,6 +182,7 @@ fn seed(conn: &Connection) -> Result<(), String> {
     let d = AppSettings::default();
     let seeds: Vec<(&str, String)> = vec![
         ("approvalMode", d.approval_mode.clone()),
+        ("chatMode", d.chat_mode.clone()),
         ("commandWhitelist", serde_json::to_string(&d.command_whitelist).unwrap_or_else(|_| "[]".into())),
         ("workspaceRestriction", d.workspace_restriction.to_string()),
         ("defaultProvider", d.default_provider.clone()),
@@ -188,8 +222,12 @@ pub fn get_settings(conn: &Connection) -> AppSettings {
     let whitelist = get_setting(conn, "commandWhitelist")
         .and_then(|v| serde_json::from_str::<Vec<String>>(&v).ok())
         .unwrap_or(d.command_whitelist.clone());
+    let chat_mode = get_setting(conn, "chatMode")
+        .filter(|m| matches!(m.as_str(), "ask" | "build" | "plan" | "goal"))
+        .unwrap_or(d.chat_mode);
     AppSettings {
         approval_mode: get_setting(conn, "approvalMode").unwrap_or(d.approval_mode),
+        chat_mode,
         command_whitelist: whitelist,
         workspace_restriction: true, // always enforced
         default_provider: get_setting(conn, "defaultProvider").unwrap_or(d.default_provider),
@@ -202,6 +240,7 @@ pub fn get_settings(conn: &Connection) -> AppSettings {
 
 pub fn save_settings(conn: &Connection, s: &AppSettings) -> Result<(), String> {
     set_setting(conn, "approvalMode", &s.approval_mode)?;
+    set_setting(conn, "chatMode", &s.chat_mode)?;
     set_setting(conn, "commandWhitelist", &serde_json::to_string(&s.command_whitelist).unwrap_or_else(|_| "[]".into()))?;
     set_setting(conn, "workspaceRestriction", "true")?;
     set_setting(conn, "defaultProvider", &s.default_provider)?;

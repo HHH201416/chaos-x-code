@@ -9,10 +9,10 @@
   <link rel="icon" href="favicon.ico" sizes="any" />
   <link rel="icon" type="image/png" href="assets/logo.png" />
   <link rel="apple-touch-icon" href="assets/icon-1024.png" />
-  <meta property="og:title" content="Chaos X Code v0.1.3" />
+  <meta property="og:title" content="Chaos X Code v0.1.4" />
   <meta property="og:description" content="Windows 桌面 AI 编程工作台与本地编码 Agent：Diff 审批、终端审批、检查点回滚、Rust 后端密钥托管。" />
   <meta property="og:image" content="assets/icon-1024.png" />
-  <link rel="stylesheet" href="styles.css?v=0.1.3" />
+  <link rel="stylesheet" href="styles.css?v=0.1.4" />
 </head>
 <body>
 
@@ -21,7 +21,7 @@
     <a class="brand" href="#top">
       <img src="assets/logo.svg" alt="Chaos X Code logo" />
       <span>Chaos X Code</span>
-      <span class="ver" data-release="version">v0.1.3</span>
+      <span class="ver" data-release="version">v0.1.4</span>
     </a>
     <nav class="nav-links" aria-label="主导航">
       <a href="#features">能力</a>
@@ -39,7 +39,7 @@
     <!-- Hero -->
     <section class="hero" aria-labelledby="hero-title">
       <div>
-        <span class="eyebrow"><span class="dot"></span> v0.1.3 正式发布 · Windows x64 · 本地优先</span>
+        <span class="eyebrow"><span class="dot"></span> v0.1.4 正式发布 · Windows x64 · 本地优先</span>
         <h1 id="hero-title">把 AI 编程装进<br />你的 Windows 桌面</h1>
         <p class="lede">
           Chaos X Code 是一个<strong>桌面 AI 编程工作台 + 本地编码 Agent</strong>：选择工作区、下达指令，模型通过工具读取代码、提出修改；
@@ -69,7 +69,7 @@
         <div class="window-bar">
           <img src="assets/logo.svg" alt="" />
           <span class="title">Chaos X Code</span>
-          <span class="tag">v0.1.3 · 审批模式</span>
+          <span class="tag">v0.1.4 · DSH 布局 + 阅读层级</span>
         </div>
         <div class="window-body">
           <div class="mock-col">
@@ -184,13 +184,13 @@
     <section id="download">
       <div class="section-head">
         <div class="kicker">Download</div>
-        <h2>下载 Chaos X Code <span class="mono" data-release="version" style="color:var(--accent-bright)">v0.1.3</span></h2>
+        <h2>下载 Chaos X Code <span class="mono" data-release="version" style="color:var(--accent-bright)">v0.1.4</span></h2>
         <p>Windows x64（Windows 10 1809+ / Windows 11）。安装包与绿色版二选一；开发者也可以通过 npm 一行命令获取。</p>
       </div>
       <div class="dl-grid">
         <div class="dl-card featured">
           <span class="badge">推荐 · 中文深色安装向导</span>
-          <h3>安装包 <span class="mono" style="font-size:12.5px;color:var(--text-sub)" data-release="setupName">ChaosXCode_Setup_v0.1.3.exe</span></h3>
+          <h3>安装包 <span class="mono" style="font-size:12.5px;color:var(--text-sub)" data-release="setupName">ChaosXCode_Setup_v0.1.4.exe</span></h3>
           <p class="sub">向导式安装，可选“完成后启动 Chaos X Code”与“打开 .chaos 配置目录”；支持静默安装 <code>/S</code>；卸载时可选保留 <code>.chaos</code> 数据。</p>
           <div class="size" data-release="setupSize">—</div>
           <a class="btn btn-primary" href="#" data-dl="setup">
@@ -311,7 +311,11 @@ chaos-x-code</pre>
 ├─ <span class="d">logs\</span>             <span class="c"># chaos.log 与脱敏导出日志</span>
 ├─ <span class="d">cache\</span>            <span class="c"># 可清理缓存（设置中一键清理）</span>
 ├─ <span class="d">themes\</span>           <span class="c"># 预留主题目录</span>
-└─ <span class="d">sessions\</span>         <span class="c"># 预留会话快照目录</span>
+├─ <span class="d">sessions\</span>         <span class="c"># 预留会话快照目录</span>
+├─ <span class="d">account.json</span>      <span class="c"># 本地账号（邮箱、加盐密码哈希、同步目录配置）</span>
+├─ <span class="d">sync_state.json</span>   <span class="c"># 云同步状态（revision、上次同步时间与计数）</span>
+├─ <span class="d">sync\</span>             <span class="c"># 同步镜像目录（snapshot.json：projects/threads/messages/todos/settings）</span>
+└─ <span class="d">outbox\</span>           <span class="c"># 待推送记录（last-sync.json）</span>
 
 <span class="d">&lt;工作区&gt;\.chaos\</span>
 └─ project.json       <span class="c"># projectId / name / createdAt / 默认 Provider / 忽略规则</span></pre>
@@ -336,6 +340,19 @@ chaos-x-code</pre>
         <h2>更新日志</h2>
       </div>
       <div>
+        <div class="log-item">
+          <div class="v">v0.1.4<small>DSH 工作台</small></div>
+          <div>
+            <h4>DSH 形态工作台 · Codex 风格阅读层级 · 四种协作模式</h4>
+            <ul>
+              <li><b>全新布局</b>：顶部栏（Logo / 工作区 / 会话标题 / 模式 / Provider 与模型 / 运行停止 / 更新 / 工作台 / 设置 / 同步 / 账号）、可折叠左侧栏（工作区切换、会话列表与重命名删除、功能入口）、中间会话区、可折叠右侧工作台（文件树与只读预览、Diff 审查、终端、待办、设置）与底部状态栏（模型、上下文占用、Token、轮次、同步、版本）。</li>
+              <li><b>阅读层级</b>：AI 正文以 #F8FAFC 15.5px / 1.75 行高突出显示；思考过程折叠为一行「已思考 3.2s」，工具调用卡片默认折叠并显示灰色摘要与运行状态，审批卡展示 Diff / 命令全文，系统提示与参数结果弱化为灰色等宽文本。</li>
+              <li><b>四种模式</b>：Ask 只读问答、Build 调用工具且写入与命令需审批、Plan 先给计划、Goal 自主多步执行并保留关键审批；工具调用不再有人工次数上限，直到模型结束或手动停止。</li>
+              <li><b>资源中心</b>：任务看板（按运行状态四列聚合）、知识库（SQLite 持久化）、插件 / 技能清单、自动化任务（按间隔新建会话执行）。</li>
+              <li><b>账号与云同步</b>：本地账号注册 / 登录，同步将 projects / threads / messages / todos / settings 写入同步镜像目录；API Key、vault、.env 与代码工作区永不同步。</li>
+            </ul>
+          </div>
+        </div>
         <div class="log-item">
           <div class="v">v0.1.3<small>自动更新</small></div>
           <div>
@@ -420,6 +437,6 @@ chaos-x-code</pre>
 </footer>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<script src="download.js?v=0.1.3"></script>
+<script src="download.js?v=0.1.4"></script>
 </body>
 </html>

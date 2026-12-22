@@ -32,6 +32,7 @@ fn message_from_row(row: &rusqlite::Row) -> rusqlite::Result<Message> {
         tool_calls: tool_calls.and_then(|s| serde_json::from_str::<Vec<ThreadToolCall>>(&s).ok()),
         tool_call_id: row.get(6)?,
         created_at: row.get(7)?,
+        reasoning_ms: row.get(8)?,
     })
 }
 
@@ -118,7 +119,7 @@ pub fn thread_delete(state: State<AppState>, args: IdArgs) -> Result<(), String>
 pub fn message_list(state: State<AppState>, args: ThreadIdArgs) -> Result<Vec<Message>, String> {
     let conn = lock(&state.conn);
     let mut stmt = conn
-        .prepare("SELECT id, thread_id, role, content, reasoning, tool_calls, tool_call_id, created_at FROM messages WHERE thread_id = ?1 ORDER BY rowid ASC")
+        .prepare("SELECT id, thread_id, role, content, reasoning, tool_calls, tool_call_id, created_at, reasoning_ms FROM messages WHERE thread_id = ?1 ORDER BY rowid ASC")
         .map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map(params![args.thread_id], message_from_row)
@@ -146,9 +147,9 @@ pub fn message_append(state: State<AppState>, args: MessageAppendArgs) -> Result
     // Guard against runaway tool output bloating the database.
     let content = audit::truncate_chars(&m.content, 200_000);
     conn.execute(
-        "INSERT INTO messages (id, thread_id, role, content, reasoning, tool_calls, tool_call_id, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
-         ON CONFLICT(id) DO UPDATE SET content = excluded.content, reasoning = excluded.reasoning, tool_calls = excluded.tool_calls, tool_call_id = excluded.tool_call_id",
-        params![id, m.thread_id, m.role, content, reasoning, tool_calls, m.tool_call_id, created_at],
+        "INSERT INTO messages (id, thread_id, role, content, reasoning, tool_calls, tool_call_id, created_at, reasoning_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
+         ON CONFLICT(id) DO UPDATE SET content = excluded.content, reasoning = excluded.reasoning, tool_calls = excluded.tool_calls, tool_call_id = excluded.tool_call_id, reasoning_ms = COALESCE(excluded.reasoning_ms, messages.reasoning_ms)",
+        params![id, m.thread_id, m.role, content, reasoning, tool_calls, m.tool_call_id, created_at, m.reasoning_ms],
     )
     .map_err(|e| format!("保存消息失败：{}", e))?;
     let _ = conn.execute(
@@ -156,7 +157,7 @@ pub fn message_append(state: State<AppState>, args: MessageAppendArgs) -> Result
         params![db::now_iso(), m.thread_id],
     );
     conn.query_row(
-        "SELECT id, thread_id, role, content, reasoning, tool_calls, tool_call_id, created_at FROM messages WHERE id = ?1",
+        "SELECT id, thread_id, role, content, reasoning, tool_calls, tool_call_id, created_at, reasoning_ms FROM messages WHERE id = ?1",
         params![id],
         message_from_row,
     )
@@ -166,15 +167,15 @@ pub fn message_append(state: State<AppState>, args: MessageAppendArgs) -> Result
 #[tauri::command]
 pub fn message_update(state: State<AppState>, args: MessageUpdateArgs) -> Result<(), String> {
     let conn = lock(&state.conn);
-    let cur: Option<(String, Option<String>, Option<String>)> = conn
+    let cur: Option<(String, Option<String>, Option<String>, Option<i64>)> = conn
         .query_row(
-            "SELECT content, reasoning, tool_calls FROM messages WHERE id = ?1 AND thread_id = ?2",
+            "SELECT content, reasoning, tool_calls, reasoning_ms FROM messages WHERE id = ?1 AND thread_id = ?2",
             params![args.id, args.thread_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .optional()
         .map_err(|e| e.to_string())?;
-    let Some((cur_content, cur_reasoning, cur_tool_calls)) = cur else {
+    let Some((cur_content, cur_reasoning, cur_tool_calls, cur_reasoning_ms)) = cur else {
         return Ok(());
     };
     let content = args
@@ -195,9 +196,10 @@ pub fn message_update(state: State<AppState>, args: MessageUpdateArgs) -> Result
         }
         None => cur_tool_calls,
     };
+    let reasoning_ms = args.reasoning_ms.or(cur_reasoning_ms);
     conn.execute(
-        "UPDATE messages SET content = ?1, reasoning = ?2, tool_calls = ?3 WHERE id = ?4",
-        params![content, reasoning, tool_calls, args.id],
+        "UPDATE messages SET content = ?1, reasoning = ?2, tool_calls = ?3, reasoning_ms = ?4 WHERE id = ?5",
+        params![content, reasoning, tool_calls, reasoning_ms, args.id],
     )
     .map_err(|e| format!("更新消息失败：{}", e))?;
     let _ = conn.execute(

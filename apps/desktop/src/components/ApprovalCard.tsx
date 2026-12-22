@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   Check,
   CheckCircle2,
@@ -19,6 +19,34 @@ const KIND_META: Record<Approval["kind"], { label: string; icon: typeof FilePenL
   run_command: { label: "运行命令", icon: SquareTerminal },
 };
 
+type DiffLine = { kind: "add" | "del" | "ctx"; text: string };
+
+/** Compact inline preview (context + changed block) so approvals show the Diff before deciding. */
+function buildDiffPreview(before: string, after: string, maxLines = 80): DiffLine[] {
+  const a = before ? before.split(/\r?\n/) : [];
+  const b = after ? after.split(/\r?\n/) : [];
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  let endA = a.length;
+  let endB = b.length;
+  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
+    endA--;
+    endB--;
+  }
+  const out: DiffLine[] = [];
+  const ctxStart = Math.max(0, start - 2);
+  for (let i = ctxStart; i < start; i++) out.push({ kind: "ctx", text: a[i] });
+  for (let i = start; i < endA; i++) out.push({ kind: "del", text: a[i] });
+  for (let i = start; i < endB; i++) out.push({ kind: "add", text: b[i] });
+  for (let i = endA; i < Math.min(a.length, endA + 2); i++) out.push({ kind: "ctx", text: a[i] });
+  if (out.length > maxLines) {
+    const trimmed = out.slice(0, maxLines);
+    trimmed.push({ kind: "ctx", text: `…（其余 ${out.length - maxLines} 行请在 Diff 面板查看）` });
+    return trimmed;
+  }
+  return out;
+}
+
 export function ApprovalCard({ approval, compact = false }: { approval: Approval; compact?: boolean }) {
   const decideApproval = useApp((s) => s.decideApproval);
   const showApprovalDiff = useApp((s) => s.showApprovalDiff);
@@ -28,6 +56,11 @@ export function ApprovalCard({ approval, compact = false }: { approval: Approval
     if (approval.kind === "run_command") return approval.command || "";
     return approval.afterContent || "";
   });
+
+  const diffLines = useMemo(() => {
+    if (approval.kind === "run_command") return [];
+    return buildDiffPreview(approval.beforeContent || "", approval.afterContent || "", 70);
+  }, [approval.kind, approval.beforeContent, approval.afterContent]);
 
   const kind = KIND_META[approval.kind] || KIND_META.write_file;
   const KindIcon = kind.icon;
@@ -58,31 +91,30 @@ export function ApprovalCard({ approval, compact = false }: { approval: Approval
     }
   };
 
-  const borderColor = pending ? "rgba(245,158,11,0.36)" : approval.status === "rejected" ? "var(--border)" : "rgba(34,197,94,0.3)";
-  const background = pending
-    ? "linear-gradient(180deg, rgba(245,158,11,0.09), rgba(255,255,255,0.02))"
-    : approval.status === "rejected"
-      ? "rgba(255,255,255,0.02)"
-      : "linear-gradient(180deg, rgba(34,197,94,0.07), rgba(255,255,255,0.02))";
-
   return (
-    <div className={`anim-up overflow-hidden rounded-[12px] border ${compact ? "my-1.5" : ""}`} style={{ borderColor, background }}>
-      <div className="flex items-start gap-2.5 px-2.5 pb-2 pt-2.5">
+    <div className={`approval-card anim-up ${compact ? "my-1.5" : ""}`} data-status={approval.status}>
+      <div className="flex items-start gap-2.5 px-3 pb-2 pt-2.5">
         <span
           className="mt-0.5 flex h-[26px] w-[26px] flex-shrink-0 items-center justify-center rounded-[8px]"
-          style={{ background: pending ? "rgba(245,158,11,0.16)" : approval.status === "rejected" ? "rgba(255,255,255,0.06)" : "rgba(34,197,94,0.14)" }}
+          style={{ background: pending ? "rgba(245,158,11,0.14)" : approval.status === "rejected" ? "rgba(255,255,255,0.05)" : "rgba(34,197,94,0.12)" }}
         >
-          {pending ? <ShieldAlert size={15} className="text-[#fcd34d]" /> : approval.status === "rejected" ? <X size={15} className="text-[var(--text-sub)]" /> : <CheckCircle2 size={15} className="text-[#86efac]" />}
+          {pending ? (
+            <ShieldAlert size={15} className="text-[#fcd34d]" />
+          ) : approval.status === "rejected" ? (
+            <X size={15} className="text-[var(--text-sub)]" />
+          ) : (
+            <CheckCircle2 size={15} className="text-[#86efac]" />
+          )}
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[12.5px] font-semibold text-[var(--text-main)]">{approval.title}</span>
+            <span className="approval-title">{approval.title}</span>
             <span className="chip !h-[19px] !px-1.5 !text-[10px]">
               <KindIcon size={11} />
               {kind.label}
             </span>
             {pending ? (
-              <span className="chip chip-warning !h-[19px] !px-1.5 !text-[10px]">待审批</span>
+              <span className="chip !h-[19px] !border-[rgba(245,158,11,0.35)] !bg-[rgba(245,158,11,0.12)] !px-1.5 !text-[10px] !text-[#fcd34d]">待审批</span>
             ) : approval.status === "rejected" ? (
               <span className="chip !h-[19px] !px-1.5 !text-[10px]">已拒绝</span>
             ) : approval.status === "used" ? (
@@ -90,19 +122,19 @@ export function ApprovalCard({ approval, compact = false }: { approval: Approval
             ) : (
               <span className="chip chip-success !h-[19px] !px-1.5 !text-[10px]">{approval.status === "modified" ? "修改后已批准" : "已批准"}</span>
             )}
-            <span className="ml-auto flex-shrink-0 text-[10.5px] text-[var(--text-faint)]">{formatTime(approval.createdAt)}</span>
+            <span className="ml-auto flex-shrink-0 text-[11px] text-[var(--text-sys)]">{formatTime(approval.createdAt)}</span>
           </div>
           {approval.detail && approval.detail !== approval.path && approval.detail !== approval.command && (
-            <div className="mt-1 text-[12px] leading-relaxed text-[var(--text-sub)]">{approval.detail}</div>
+            <div className="approval-detail mt-1 leading-relaxed">{approval.detail}</div>
           )}
         </div>
       </div>
 
-      <div className="px-2.5 pb-2.5">
+      <div className="px-3 pb-3">
         {approval.kind === "run_command" ? (
           editing ? (
             <textarea
-              className="textarea mono !text-[11.5px]"
+              className="textarea mono !text-[12px]"
               rows={3}
               value={editValue}
               onChange={(e) => setEditValue(e.target.value)}
@@ -110,9 +142,12 @@ export function ApprovalCard({ approval, compact = false }: { approval: Approval
               placeholder="修改要执行的命令…"
             />
           ) : (
-            <div className="flex items-start gap-2 rounded-[9px] border border-[var(--border)] bg-black/35 px-2.5 py-2">
-              <span className="mono mt-[1px] flex-shrink-0 text-[12px] text-[#fcd34d]">$</span>
-              <code className="mono selectable flex-1 whitespace-pre-wrap break-all text-[11.5px] leading-relaxed text-[#e2e8f0]">{approval.command}</code>
+            <div className="rounded-[9px] border border-[var(--border)] bg-black/35 px-2.5 py-2">
+              <div className="mb-1 flex items-center gap-2 text-[11px] text-[var(--text-sys)]">
+                <SquareTerminal size={12} />
+                待执行命令（全文）
+              </div>
+              <code className="tool-mono !text-[12.5px] !text-[#e2e8f0] selectable whitespace-pre-wrap break-all">{approval.command}</code>
             </div>
           )
         ) : (
@@ -123,7 +158,7 @@ export function ApprovalCard({ approval, compact = false }: { approval: Approval
               <span className="mono flex-shrink-0 text-[11px] font-semibold text-[#86efac]">+{approval.additions}</span>
               <span className="mono flex-shrink-0 text-[11px] font-semibold text-[#fca5a5]">-{approval.deletions}</span>
             </div>
-            {editing && (
+            {editing ? (
               <textarea
                 className="textarea mono scroll !rounded-none !border-x-0 !border-b-0 !border-t !border-[var(--border)] !bg-black/40 !text-[11.5px]"
                 rows={12}
@@ -131,6 +166,15 @@ export function ApprovalCard({ approval, compact = false }: { approval: Approval
                 onChange={(e) => setEditValue(e.target.value)}
                 spellCheck={false}
               />
+            ) : (
+              <pre className="approval-inline-diff !m-0 !rounded-none !border-0 !border-t" aria-label="变更预览">
+                {diffLines.map((l, i) => (
+                  <div key={i} className={l.kind === "add" ? "diff-add" : l.kind === "del" ? "diff-del" : "text-[#7c8594]"}>
+                    {l.kind === "add" ? "+ " : l.kind === "del" ? "- " : "  "}
+                    {l.text}
+                  </div>
+                ))}
+              </pre>
             )}
           </div>
         )}
@@ -139,7 +183,7 @@ export function ApprovalCard({ approval, compact = false }: { approval: Approval
           <div className="mt-2.5 flex flex-wrap items-center gap-2">
             <button type="button" className="btn btn-success btn-sm" disabled={busy !== null} onClick={() => (editing ? approveEdited() : void act("approved"))}>
               {busy === "approved" || busy === "modified" ? (
-                <span className="h-3 w-3 rounded-full border-2 border-white/40 border-t-white spin" />
+                <span className="spin h-3 w-3 rounded-full border-2 border-white/40 border-t-white" />
               ) : (
                 <Check size={14} />
               )}
@@ -161,12 +205,8 @@ export function ApprovalCard({ approval, compact = false }: { approval: Approval
               拒绝
             </button>
             {approval.kind !== "run_command" && !editing && (
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm ml-auto !text-[#93c5fd]"
-                onClick={() => showApprovalDiff(approval.id)}
-              >
-                查看 Diff
+              <button type="button" className="btn btn-ghost btn-sm ml-auto !text-[#93c5fd]" onClick={() => showApprovalDiff(approval.id)}>
+                在 Diff 面板查看完整内容
               </button>
             )}
             {!editable && pending && (

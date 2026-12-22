@@ -2,8 +2,14 @@
 // runtime (e.g. `npm run dev` opened in a normal browser) so the interface can be
 // reviewed without the desktop shell. The real desktop app always talks to Rust.
 import type {
+  AccountInfo,
   AppSettings,
   Approval,
+  Automation,
+  KnowledgeNote,
+  SyncResult,
+  SyncState,
+  Todo,
   AuditLog,
   ChaosPaths,
   ChatDone,
@@ -20,6 +26,7 @@ import type {
   SearchHit,
   Task,
   Thread,
+  ToolCallRecord,
   ToolPreview,
   ToolResult,
   UpdateInfo,
@@ -46,6 +53,7 @@ const state = {
   workspace: null as WorkspaceInfo | null,
   settings: {
     approvalMode: "approval",
+    chatMode: "build" as const,
     commandWhitelist: ["git status", "git diff", "git log", "ls", "dir", "node -v", "npm -v"],
     workspaceRestriction: true,
     defaultProvider: "deepseek",
@@ -59,8 +67,22 @@ const state = {
   threads: [] as Thread[],
   messages: {} as Record<string, Message[]>,
   approvals: [] as Approval[],
+  toolRecords: {} as Record<string, ToolCallRecord>,
   checkpoints: [] as Checkpoint[],
   tasks: [] as Task[],
+  todos: [] as Todo[],
+  notes: [] as KnowledgeNote[],
+  automations: [] as Automation[],
+  account: null as (AccountInfo & { password?: string }) | null,
+  sync: {
+    status: "idle",
+    lastSyncAt: null,
+    lastResult: null,
+    revision: 0,
+    syncedCounts: {},
+    snapshotPath: "C:////Users////Andy////.chaos////sync////snapshot.json",
+    syncDir: "C:////Users////Andy////.chaos////sync",
+  } as SyncState,
   audits: [] as AuditLog[],
   chatTimers: new Map<string, number>(),
   commandListeners: new Set<(e: { execId: string; stream: string; data: string }) => void>(),
@@ -208,6 +230,9 @@ export const mockApi = {
       themesDir: root + "\\themes",
       sessionsDir: root + "\\sessions",
       databaseFile: root + "\\chaos.db",
+      accountFile: root + "\\account.json",
+      syncStateFile: root + "\\sync_state.json",
+      outboxDir: root + "\\outbox",
       created: true,
     };
   },
@@ -409,6 +434,7 @@ export const mockApi = {
       createdAt: m.createdAt || now(),
       pending: m.pending,
       error: m.error,
+      reasoningMs: m.reasoningMs ?? null,
     };
     return pushMsg(msg);
   },
@@ -425,6 +451,7 @@ export const mockApi = {
     if (args.reasoning !== undefined) m.reasoning = args.reasoning;
     if (args.pending !== undefined) m.pending = args.pending;
     if (args.error !== undefined) m.error = args.error;
+    if ((args as { reasoningMs?: number }).reasoningMs !== undefined) m.reasoningMs = (args as { reasoningMs?: number }).reasoningMs;
   },
   async toolPreview(args: { toolCallId: string; threadId: string; name: string; args: Record<string, unknown> }): Promise<ToolPreview> {
     const id = uid();
@@ -491,6 +518,11 @@ export const mockApi = {
   },
   async approvalList(threadId?: string): Promise<Approval[]> {
     return state.approvals.filter((a) => !threadId || a.threadId === threadId);
+  },
+  async toolCallList(threadId?: string): Promise<ToolCallRecord[]> {
+    return Object.values(state.toolRecords)
+      .filter((r) => !threadId || r.threadId === threadId)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   },
   async approvalDecide(args: { approvalId: string; decision: Approval["status"]; modifiedArgs?: Record<string, unknown> }): Promise<Approval> {
     const a = state.approvals.find((x) => x.id === args.approvalId);
@@ -603,8 +635,163 @@ export const mockApi = {
     return { ...state.settings };
   },
   async settingsSet(args: { settings: AppSettings }): Promise<AppSettings> {
-    state.settings = { ...args.settings };
+    const next = { ...args.settings };
+    next.approvalMode = next.chatMode === "ask" || next.chatMode === "plan" ? "read-only" : "approval";
+    state.settings = next;
     return { ...state.settings };
+  },
+  async todoList(): Promise<Todo[]> {
+    return [...state.todos];
+  },
+  async todoCreate(args: { title: string; notes?: string; priority?: "low" | "medium" | "high"; dueAt?: string | null; threadId?: string | null; projectId?: string | null }): Promise<Todo> {
+    const t: Todo = {
+      id: uid(),
+      title: args.title,
+      notes: args.notes || "",
+      priority: args.priority || "medium",
+      dueAt: args.dueAt || null,
+      completed: false,
+      threadId: args.threadId || null,
+      projectId: args.projectId || null,
+      createdAt: now(),
+      updatedAt: now(),
+    };
+    state.todos.unshift(t);
+    return t;
+  },
+  async todoUpdate(args: { id: string; title?: string; notes?: string; priority?: "low" | "medium" | "high"; dueAt?: string | null; completed?: boolean; threadId?: string | null }): Promise<Todo> {
+    const t = state.todos.find((x) => x.id === args.id);
+    if (!t) throw new Error("待办不存在");
+    if (args.title !== undefined) t.title = args.title;
+    if (args.notes !== undefined) t.notes = args.notes;
+    if (args.priority !== undefined) t.priority = args.priority;
+    if (args.dueAt !== undefined) t.dueAt = args.dueAt;
+    if (args.completed !== undefined) t.completed = args.completed;
+    if (args.threadId !== undefined) t.threadId = args.threadId;
+    t.updatedAt = now();
+    return t;
+  },
+  async todoDelete(id: string): Promise<void> {
+    state.todos = state.todos.filter((t) => t.id !== id);
+  },
+  async knowledgeList(): Promise<KnowledgeNote[]> {
+    return [...state.notes];
+  },
+  async knowledgeSave(args: { id?: string | null; title: string; content: string; tags?: string[] }): Promise<KnowledgeNote> {
+    if (args.id) {
+      const n = state.notes.find((x) => x.id === args.id);
+      if (n) {
+        n.title = args.title;
+        n.content = args.content;
+        n.updatedAt = now();
+        return n;
+      }
+    }
+    const n: KnowledgeNote = { id: uid(), title: args.title, content: args.content, tags: args.tags || [], createdAt: now(), updatedAt: now() };
+    state.notes.unshift(n);
+    return n;
+  },
+  async knowledgeDelete(id: string): Promise<void> {
+    state.notes = state.notes.filter((n) => n.id !== id);
+  },
+  async automationList(): Promise<Automation[]> {
+    return [...state.automations];
+  },
+  async automationSave(args: { id?: string | null; name: string; prompt: string; intervalMinutes?: number; enabled?: boolean }): Promise<Automation> {
+    if (args.id) {
+      const a = state.automations.find((x) => x.id === args.id);
+      if (a) {
+        a.name = args.name;
+        a.prompt = args.prompt;
+        if (args.intervalMinutes !== undefined) a.intervalMinutes = args.intervalMinutes;
+        if (args.enabled !== undefined) a.enabled = args.enabled;
+        a.updatedAt = now();
+        return a;
+      }
+    }
+    const a: Automation = {
+      id: uid(),
+      name: args.name,
+      prompt: args.prompt,
+      intervalMinutes: args.intervalMinutes ?? 0,
+      enabled: args.enabled ?? true,
+      lastRunAt: null,
+      createdAt: now(),
+      updatedAt: now(),
+    };
+    state.automations.unshift(a);
+    return a;
+  },
+  async automationDelete(id: string): Promise<void> {
+    state.automations = state.automations.filter((a) => a.id !== id);
+  },
+  async automationMarkRun(id: string): Promise<Automation> {
+    const a = state.automations.find((x) => x.id === id);
+    if (!a) throw new Error("自动化任务不存在");
+    a.lastRunAt = now();
+    return a;
+  },
+  async accountGet(): Promise<AccountInfo> {
+    if (!state.account) {
+      return { id: "", email: "", displayName: "", createdAt: "", lastLoginAt: null, loggedIn: false, syncDir: state.sync.syncDir, syncEndpoint: "" };
+    }
+    const { password: _p, ...info } = state.account;
+    return info;
+  },
+  async accountRegister(args: { email: string; password: string; displayName?: string }): Promise<AccountInfo> {
+    if (state.account) throw new Error("本机已存在账号，请直接登录");
+    state.account = {
+      id: uid(),
+      email: args.email.trim().toLowerCase(),
+      displayName: args.displayName?.trim() || args.email.split("@")[0],
+      createdAt: now(),
+      lastLoginAt: now(),
+      loggedIn: true,
+      syncDir: state.sync.syncDir,
+      syncEndpoint: "",
+      password: args.password,
+    };
+    return this.accountGet();
+  },
+  async accountLogin(args: { email: string; password: string }): Promise<AccountInfo> {
+    if (!state.account) throw new Error("本机尚未注册账号，请先注册");
+    if (state.account.email !== args.email.trim().toLowerCase() || state.account.password !== args.password) throw new Error("邮箱或密码不正确");
+    state.account.loggedIn = true;
+    state.account.lastLoginAt = now();
+    return this.accountGet();
+  },
+  async accountLogout(): Promise<AccountInfo> {
+    if (state.account) state.account.loggedIn = false;
+    return this.accountGet();
+  },
+  async accountUpdateSync(args: { syncDir?: string; syncEndpoint?: string }): Promise<AccountInfo> {
+    if (args.syncDir) {
+      state.sync.syncDir = args.syncDir;
+      if (state.account) state.account.syncDir = args.syncDir;
+    }
+    if (args.syncEndpoint !== undefined && state.account) state.account.syncEndpoint = args.syncEndpoint;
+    return this.accountGet();
+  },
+  async syncStatus(): Promise<SyncState> {
+    return { ...state.sync };
+  },
+  async syncNow(): Promise<SyncResult> {
+    if (!state.account || !state.account.loggedIn) throw new Error("请先登录账号后再同步");
+    state.sync = {
+      ...state.sync,
+      status: "synced",
+      lastSyncAt: now(),
+      lastResult: "已同步到同步目录（预览模式）",
+      revision: state.sync.revision + 1,
+      syncedCounts: {
+        projects: state.workspace ? 1 : 0,
+        threads: state.threads.length,
+        messages: Object.values(state.messages).reduce((n, l) => n + l.length, 0),
+        todos: state.todos.length,
+        settings: 1,
+      },
+    };
+    return { ok: true, message: state.sync.lastResult || "", state: { ...state.sync } };
   },
   async auditList(limit = 50): Promise<AuditLog[]> {
     return state.audits.slice(0, limit);
@@ -616,17 +803,17 @@ export const mockApi = {
     return 0;
   },
   async appInfo(): Promise<{ version: string; platform: string; chaosRoot: string }> {
-    return { version: "0.1.3", platform: "windows-x64", chaosRoot: "C:\\Users\\Andy\\.chaos" };
+    return { version: "0.1.4", platform: "windows-x64", chaosRoot: "C:\\Users\\Andy\\.chaos" };
   },
   async updateCheck(): Promise<UpdateInfo> {
     return {
-      currentVersion: "0.1.3",
-      latestVersion: "0.1.3",
+      currentVersion: "0.1.4",
+      latestVersion: "0.1.4",
       hasUpdate: false,
-      releaseName: "Chaos X Code v0.1.3",
-      releaseTag: "v0.1.3",
+      releaseName: "Chaos X Code v0.1.4",
+      releaseTag: "v0.1.4",
       releaseNotes: "（预览模式）更新检查通过 Rust 后端请求 GitHub Releases API。",
-      releaseUrl: "https://github.com/HHH201416/chaos-x-code/releases/tag/v0.1.3",
+      releaseUrl: "https://github.com/HHH201416/chaos-x-code/releases/tag/v0.1.4",
       publishedAt: new Date().toISOString(),
       assets: [],
       checkedAt: new Date().toISOString(),
@@ -646,3 +833,346 @@ export const mockApi = {
     return () => {};
   },
 };
+
+// ---------- Preview demo seed (browser only, enabled with ?demo=1) ----------
+// Populates realistic threads / messages / tool calls / approvals / todos so the
+// DSH-style layout and Codex-style reading hierarchy can be reviewed in a plain
+// browser via `vite preview`. Never runs inside the Tauri desktop runtime.
+const DEMO_BEFORE = `export interface Credentials {
+  email: string;
+  password: string;
+}
+
+export async function login(input: Credentials) {
+  const res = await fetch("/api/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) throw new Error("login failed: " + res.status);
+  return res.json();
+}
+`;
+
+const DEMO_AFTER = `export interface Credentials {
+  email: string;
+  password: string;
+}
+
+export async function login(input: Credentials) {
+  return withRetry(
+    () =>
+      fetch("/api/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      }).then((res) => {
+        if (!res.ok) throw new Error("login failed: " + res.status);
+        return res.json();
+      }),
+    { retries: 3, baseDelayMs: 300 },
+  );
+}
+`;
+
+function seedDemo() {
+  const base = Date.now();
+  const iso = (minsAgo: number) => new Date(base - minsAgo * 60000).toISOString();
+  state.workspace = { id: "demo-ws", name: "aurora-notes", path: "C:\\demo\\aurora-notes", openedAt: iso(600), chaosInitialized: true };
+  SAMPLE_FILES["src/api/auth.ts"] = DEMO_BEFORE;
+  SAMPLE_FILES["src/api/auth.test.ts"] = `import { describe, expect, it } from "vitest";\nimport { login } from "./auth";\n\ndescribe("login", () => {\n  it("returns a session on 200", async () => {\n    await expect(login({ email: "a@b.c", password: "x" })).resolves.toBeTruthy();\n  });\n});\n`;
+  state.settings.lastWorkspaceId = "demo-ws";
+
+  const t1: Thread = {
+    id: "demo-t1",
+    projectId: "demo-ws",
+    title: "为登录接口增加失败重试与单元测试",
+    providerId: "deepseek",
+    model: "qwen/qwen4-35b-a3b",
+    status: "waiting_approval",
+    createdAt: iso(12),
+    updatedAt: iso(2),
+  };
+  const t2: Thread = {
+    id: "demo-t2",
+    projectId: "demo-ws",
+    title: "梳理 aurora-notes 项目结构",
+    providerId: "deepseek",
+    model: "qwen/qwen4-35b-a3b",
+    status: "completed",
+    createdAt: iso(200),
+    updatedAt: iso(180),
+  };
+  state.threads = [t1, t2];
+
+  const { diff, add, del } = computeDiff(DEMO_BEFORE, DEMO_AFTER);
+  const approval: Approval = {
+    id: "demo-ap-write",
+    threadId: "demo-t1",
+    toolCallId: "tc-write",
+    kind: "write_file",
+    title: "写入文件",
+    detail: "src/api/auth.ts",
+    path: "src/api/auth.ts",
+    command: null,
+    diff,
+    beforeContent: DEMO_BEFORE,
+    afterContent: DEMO_AFTER,
+    status: "pending",
+    modifiedArgs: null,
+    additions: add,
+    deletions: del,
+    createdAt: iso(2),
+    decidedAt: null,
+  };
+  state.approvals = [approval];
+
+  state.messages["demo-t1"] = [
+    {
+      id: "demo-u1",
+      threadId: "demo-t1",
+      role: "user",
+      content: "给 `src/api/auth.ts` 里的登录请求加上指数退避重试（最多 3 次），补充单元测试，并运行测试验证。",
+      createdAt: iso(10),
+    },
+    {
+      id: "demo-a1",
+      threadId: "demo-t1",
+      role: "assistant",
+      content: "",
+      reasoning:
+        "用户要求给登录接口增加指数退避重试。先读取 src/api/auth.ts 看现有实现，确认 login() 的错误处理方式，再决定重试应该放在哪一层：放在 fetch 包装层可以同时覆盖网络错误与 5xx 响应。",
+      reasoningMs: 2400,
+      toolCalls: [{ id: "tc-read", type: "function", function: { name: "read_file", arguments: JSON.stringify({ path: "src/api/auth.ts" }) } }],
+      createdAt: iso(9),
+    },
+    {
+      id: "demo-a2",
+      threadId: "demo-t1",
+      role: "assistant",
+      content: "",
+      reasoning:
+        "login() 直接调用 fetch，没有重试。再搜索 login( 的所有调用点，确认修改函数签名或返回值不会破坏现有调用方。",
+      reasoningMs: 1800,
+      toolCalls: [{ id: "tc-search", type: "function", function: { name: "search_code", arguments: JSON.stringify({ query: "login(" }) } }],
+      createdAt: iso(7),
+    },
+    {
+      id: "demo-a3",
+      threadId: "demo-t1",
+      role: "assistant",
+      content: "",
+      reasoning: "先跑一遍现有测试作为基线，确认改动前测试是通过的，避免把已有失败误判为本次修改引入。",
+      reasoningMs: 1500,
+      toolCalls: [{ id: "tc-run", type: "function", function: { name: "run_command", arguments: JSON.stringify({ command: "npm test -- auth" }) } }],
+      createdAt: iso(5),
+    },
+    {
+      id: "demo-a4",
+      threadId: "demo-t1",
+      role: "assistant",
+      content: `### 修改方案
+
+已在 \`src/api/auth.ts\` 中为 \`login()\` 加入**指数退避重试**（最多 3 次，基础延迟 300ms，带随机抖动），并把重试逻辑抽成可复用的 \`withRetry()\`：
+
+- 仅在网络错误与 \`5xx\` 响应时重试，\`401 / 403\` 立即返回
+- 保留原有请求头与 JSON 解析行为，不改变调用方签名
+- 新增 \`src/api/auth.test.ts\`，覆盖成功、重试后成功、重试耗尽三种情况
+
+基线测试已通过（3 passed）。写入修改前请先在下方审批卡中**确认 Diff**；批准后我会继续写入并运行测试验证。
+
+\`\`\`ts
+export async function login(input: Credentials) {
+  return withRetry(
+    () => fetch("/api/login", { method: "POST", body: JSON.stringify(input) }),
+    { retries: 3, baseDelayMs: 300 },
+  );
+}
+\`\`\`
+
+> 说明：重试等待会感知取消信号，不会阻塞停止操作。参考 [重试策略文档](https://example.com/retry)。`,
+      reasoning:
+        "基线测试全部通过。接下来把修改后的 login() 写入 src/api/auth.ts：加入 withRetry 包装，保留原有错误信息格式。写文件属于会修改磁盘的操作，必须先请求用户审批并展示 Diff；批准后再继续运行 npm test -- auth 验证。",
+      reasoningMs: 3200,
+      toolCalls: [
+        {
+          id: "tc-write",
+          type: "function",
+          function: { name: "write_file", arguments: JSON.stringify({ path: "src/api/auth.ts", summary: "为 login() 增加指数退避重试" }) },
+        },
+      ],
+      createdAt: iso(2),
+    },
+  ];
+
+  state.toolRecords = {
+    "tc-read": {
+      id: "tc-read",
+      threadId: "demo-t1",
+      name: "read_file",
+      arguments: { path: "src/api/auth.ts" },
+      status: "ok",
+      result: DEMO_BEFORE,
+      error: null,
+      approvalId: null,
+      checkpointId: null,
+      createdAt: iso(9),
+      finishedAt: iso(9),
+    },
+    "tc-search": {
+      id: "tc-search",
+      threadId: "demo-t1",
+      name: "search_code",
+      arguments: { query: "login(" },
+      status: "ok",
+      result: 'src/api/auth.ts:6: export async function login(input: Credentials) {\nsrc/api/auth.test.ts:4: describe("login", () => {\nsrc/main.ts:4: const session = await login({ email, password });',
+      error: null,
+      approvalId: null,
+      checkpointId: null,
+      createdAt: iso(7),
+      finishedAt: iso(7),
+    },
+    "tc-run": {
+      id: "tc-run",
+      threadId: "demo-t1",
+      name: "run_command",
+      arguments: { command: "npm test -- auth" },
+      status: "ok",
+      result: "✓ src/api/auth.test.ts (3 tests) 41ms\n\nTest Files  1 passed (1)\n     Tests  3 passed (3)",
+      error: null,
+      approvalId: null,
+      checkpointId: null,
+      createdAt: iso(5),
+      finishedAt: iso(5),
+    },
+    "tc-write": {
+      id: "tc-write",
+      threadId: "demo-t1",
+      name: "write_file",
+      arguments: { path: "src/api/auth.ts", summary: "为 login() 增加指数退避重试" },
+      status: "awaiting_approval",
+      result: null,
+      error: null,
+      approvalId: "demo-ap-write",
+      checkpointId: null,
+      createdAt: iso(2),
+      finishedAt: null,
+    },
+  };
+
+  state.messages["demo-t2"] = [
+    {
+      id: "demo-u2",
+      threadId: "demo-t2",
+      role: "user",
+      content: "这个项目是做什么的？有哪些主要模块？",
+      createdAt: iso(190),
+    },
+    {
+      id: "demo-a5",
+      threadId: "demo-t2",
+      role: "assistant",
+      content: `**aurora-notes** 是一个本地优先的轻量笔记应用，使用 Vite + TypeScript 构建，数据保存在浏览器本地存储中。
+
+主要模块：
+
+| 模块 | 位置 | 职责 |
+| --- | --- | --- |
+| 应用入口 | \`src/main.ts\` | 加载主题、挂载应用 |
+| 应用工厂 | \`src/app.ts\` | 创建应用并渲染侧栏与编辑器 |
+| 主题 | \`src/theme.ts\` | 深浅色主题切换与持久化 |
+| 组件 | \`src/components/\` | \`sidebar\` 与 \`editor\` 视图 |
+
+当前没有路由与后端依赖，适合作为 Chaos X Code 的演示工作区。`,
+      reasoning:
+        "先列出工作区文件，再读取 README.md 与 package.json，确认技术栈和脚本；然后查看 src 下入口文件的导出，归纳模块职责。回答用简洁的表格呈现，并标注文件路径。",
+      reasoningMs: 4100,
+      createdAt: iso(180),
+    },
+  ];
+
+  state.todos = [
+    { id: "td-1", title: "为 login() 补充失败重试的单元测试", notes: "覆盖 5xx 重试与 401 立即失败", priority: "high", dueAt: iso(-1440), completed: false, threadId: "demo-t1", projectId: "demo-ws", createdAt: iso(300), updatedAt: iso(60) },
+    { id: "td-2", title: "更新 README 中的命令列表", notes: "", priority: "high", dueAt: iso(2880), completed: false, threadId: null, projectId: "demo-ws", createdAt: iso(500), updatedAt: iso(400) },
+    { id: "td-3", title: "审查 v0.1.4 发布说明与校验和", notes: "核对安装包 SHA-256", priority: "medium", dueAt: iso(-4320), completed: false, threadId: null, projectId: null, createdAt: iso(700), updatedAt: iso(700) },
+    { id: "td-4", title: "清理旧的示例工作区配置", notes: "", priority: "low", dueAt: null, completed: true, threadId: null, projectId: null, createdAt: iso(2000), updatedAt: iso(1200) },
+  ];
+
+  state.notes = [
+    {
+      id: "nt-1",
+      title: "aurora-notes 架构速记",
+      content: "入口 src/main.ts → createApp() → renderSidebar / renderEditor。\n主题通过 localStorage 的 aurora.theme 持久化，默认 dark。",
+      tags: ["项目", "架构"],
+      createdAt: iso(800),
+      updatedAt: iso(240),
+    },
+    {
+      id: "nt-2",
+      title: "重试策略约定",
+      content: "网络错误与 5xx 使用指数退避重试（最多 3 次，300ms 起步并带抖动）；4xx 客户端错误不重试；重试等待需响应 AbortSignal。",
+      tags: ["约定", "Agent"],
+      createdAt: iso(120),
+      updatedAt: iso(120),
+    },
+  ];
+
+  state.automations = [
+    {
+      id: "au-1",
+      name: "每日代码巡检",
+      prompt: "检查当前工作区的 git 状态与未提交改动，总结风险点并写入待办。",
+      intervalMinutes: 1440,
+      enabled: true,
+      lastRunAt: iso(300),
+      createdAt: iso(5000),
+      updatedAt: iso(300),
+    },
+    {
+      id: "au-2",
+      name: "依赖安全扫描（手动）",
+      prompt: "列出 package.json 中的依赖并检查是否存在已知高危漏洞。",
+      intervalMinutes: 0,
+      enabled: false,
+      lastRunAt: null,
+      createdAt: iso(4000),
+      updatedAt: iso(4000),
+    },
+  ];
+
+  state.tasks = [
+    { id: "tk-1", threadId: "demo-t2", title: "梳理 aurora-notes 项目结构", status: "completed", createdAt: iso(200), updatedAt: iso(180) },
+    { id: "tk-2", threadId: "demo-t1", title: "为登录接口增加失败重试与单元测试", status: "waiting_approval", createdAt: iso(12), updatedAt: iso(2) },
+    { id: "tk-3", threadId: null, title: "扫描工作区依赖清单", status: "running", createdAt: iso(1), updatedAt: iso(1) },
+    { id: "tk-4", threadId: null, title: "升级构建脚本到 Node 22", status: "failed", createdAt: iso(900), updatedAt: iso(880) },
+  ];
+
+  state.account = {
+    id: "acc-demo",
+    email: "andy@chaosxcode.dev",
+    displayName: "Andy",
+    createdAt: iso(20000),
+    lastLoginAt: iso(45),
+    loggedIn: true,
+    syncDir: "C:\\Users\\Andy\\.chaos\\sync",
+    syncEndpoint: "",
+  };
+  state.sync = {
+    status: "synced",
+    lastSyncAt: iso(30),
+    lastResult: "ok",
+    revision: 4,
+    syncedCounts: { projects: 1, threads: 2, messages: 8, todos: 4, settings: 1 },
+    snapshotPath: "C:\\Users\\Andy\\.chaos\\sync\\snapshot.json",
+    syncDir: "C:\\Users\\Andy\\.chaos\\sync",
+  };
+  state.audits = [
+    { id: 3, ts: iso(2), actor: "agent", action: "approval.create", target: "src/api/auth.ts", detail: "写入文件", result: "pending" },
+    { id: 2, ts: iso(5), actor: "agent", action: "tool.run_command", target: "npm test -- auth", detail: "只读命令", result: "ok" },
+    { id: 1, ts: iso(30), actor: "account", action: "sync.push", target: "snapshot", detail: "rev 4", result: "ok" },
+  ];
+}
+
+if (typeof window !== "undefined" && /[?&]demo=1\b/.test(window.location.search)) {
+  seedDemo();
+}

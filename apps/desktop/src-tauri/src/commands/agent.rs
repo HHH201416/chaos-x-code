@@ -308,6 +308,48 @@ pub fn tool_preview(state: State<AppState>, args: ToolPreviewArgs) -> Result<Too
 }
 
 #[tauri::command]
+/// Lists persisted tool call records so historical tool cards keep their real
+/// status, arguments and results after an app restart or thread switch.
+pub fn tool_call_list(state: State<AppState>, args: ToolCallListArgs) -> Result<Vec<ToolCallRecord>, String> {
+    let conn = lock(&state.conn);
+    let filter = args.thread_id.filter(|s| !s.trim().is_empty());
+    let sql = "SELECT id, thread_id, name, arguments, status, result, error, approval_id, checkpoint_id, created_at, finished_at FROM tool_calls";
+    let map = |row: &rusqlite::Row| -> rusqlite::Result<ToolCallRecord> {
+        let raw_args: String = row.get(3)?;
+        Ok(ToolCallRecord {
+            id: row.get(0)?,
+            thread_id: row.get(1)?,
+            name: row.get(2)?,
+            arguments: serde_json::from_str(&raw_args).unwrap_or_else(|_| Value::Object(Default::default())),
+            status: row.get(4)?,
+            result: row.get(5)?,
+            error: row.get(6)?,
+            approval_id: row.get(7)?,
+            checkpoint_id: row.get(8)?,
+            created_at: row.get(9)?,
+            finished_at: row.get(10)?,
+        })
+    };
+    let mut out: Vec<ToolCallRecord> = Vec::new();
+    if let Some(tid) = filter {
+        let q = format!("{sql} WHERE thread_id = ?1 ORDER BY rowid ASC LIMIT 1000");
+        let mut stmt = conn.prepare(&q).map_err(|e| e.to_string())?;
+        let rows = stmt.query_map(params![tid], map).map_err(|e| e.to_string())?;
+        for r in rows {
+            out.push(r.map_err(|e| e.to_string())?);
+        }
+    } else {
+        let q = format!("{sql} ORDER BY rowid ASC LIMIT 1000");
+        let mut stmt = conn.prepare(&q).map_err(|e| e.to_string())?;
+        let rows = stmt.query_map([], map).map_err(|e| e.to_string())?;
+        for r in rows {
+            out.push(r.map_err(|e| e.to_string())?);
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command]
 pub fn approval_list(state: State<AppState>, args: ApprovalListArgs) -> Result<Vec<Approval>, String> {
     let conn = lock(&state.conn);
     let filter = args.thread_id.filter(|s| !s.trim().is_empty());

@@ -19,7 +19,7 @@ RequestExecutionLevel user
 
 ; ---------- 可由构建脚本通过 /D 覆盖的路径与版本 ----------
 !ifndef APP_VERSION
-  !define APP_VERSION "0.1.3"
+  !define APP_VERSION "0.1.4"
 !endif
 !ifndef ROOT
   !define ROOT "${__FILEDIR__}\..\..\..\.."
@@ -72,7 +72,7 @@ SetCompressor /SOLID lzma
 CRCCheck on
 
 ; ---------- 版本信息资源 ----------
-VIProductVersion "0.1.3.0"
+VIProductVersion "0.1.4.0"
 VIAddVersionKey /LANG=2052 "ProductName" "${APP_NAME}"
 VIAddVersionKey /LANG=2052 "ProductVersion" "${APP_VERSION}"
 VIAddVersionKey /LANG=2052 "FileVersion" "${APP_VERSION}"

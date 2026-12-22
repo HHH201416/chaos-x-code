@@ -16,11 +16,18 @@ pub fn settings_get(state: State<AppState>) -> Result<AppSettings, String> {
 #[tauri::command]
 pub fn settings_set(state: State<AppState>, args: SettingsSetArgs) -> Result<AppSettings, String> {
     let mut s = args.settings;
-    s.approval_mode = match s.approval_mode.trim() {
-        "approval" => "approval".to_string(),
-        "auto" => "auto".to_string(),
-        "read-only" => "read-only".to_string(),
-        other => return Err(format!("无效的审批模式：{}", other)),
+    s.chat_mode = match s.chat_mode.trim() {
+        "ask" => "ask".to_string(),
+        "build" => "build".to_string(),
+        "plan" => "plan".to_string(),
+        "goal" => "goal".to_string(),
+        other => return Err(format!("无效的对话模式：{}", other)),
+    };
+    // Mode determines the effective approval policy:
+    // Ask / Plan are strictly read-only; Build / Goal require approval for writes & commands.
+    s.approval_mode = match s.chat_mode.as_str() {
+        "ask" | "plan" => "read-only".to_string(),
+        _ => "approval".to_string(),
     };
     s.workspace_restriction = true; // sandbox is always enforced
     let mut wl: Vec<String> = Vec::new();
@@ -50,7 +57,8 @@ pub fn settings_set(state: State<AppState>, args: SettingsSetArgs) -> Result<App
             "settings.update",
             None,
             Some(&format!(
-                "mode={} default={}/{} whitelist={} workbuddyConsent={} networkHealthCheck={}",
+                "mode={}/{} default={}/{} whitelist={} workbuddyConsent={} networkHealthCheck={}",
+                s.chat_mode,
                 s.approval_mode,
                 s.default_provider,
                 s.default_model,

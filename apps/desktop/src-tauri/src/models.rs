@@ -16,6 +16,9 @@ pub struct ChaosPaths {
     pub themes_dir: String,
     pub sessions_dir: String,
     pub database_file: String,
+    pub account_file: String,
+    pub sync_state_file: String,
+    pub outbox_dir: String,
     pub created: bool,
 }
 
@@ -183,6 +186,7 @@ pub struct Message {
     pub tool_calls: Option<Vec<ThreadToolCall>>,
     pub tool_call_id: Option<String>,
     pub created_at: String,
+    pub reasoning_ms: Option<i64>,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -196,6 +200,7 @@ pub struct MessageInput {
     pub tool_calls: Option<Vec<ThreadToolCall>>,
     pub tool_call_id: Option<String>,
     pub created_at: Option<String>,
+    pub reasoning_ms: Option<i64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -296,6 +301,29 @@ impl ToolResult {
     }
 }
 
+/// Persisted execution record of a single tool call (mirrors the `tool_calls` table).
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolCallRecord {
+    pub id: String,
+    pub thread_id: Option<String>,
+    pub name: String,
+    pub arguments: Value,
+    pub status: String,
+    pub result: Option<String>,
+    pub error: Option<String>,
+    pub approval_id: Option<String>,
+    pub checkpoint_id: Option<String>,
+    pub created_at: String,
+    pub finished_at: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolCallListArgs {
+    pub thread_id: Option<String>,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Checkpoint {
@@ -357,6 +385,8 @@ pub struct AuditLog {
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
     pub approval_mode: String,
+    #[serde(default = "default_chat_mode")]
+    pub chat_mode: String,
     pub command_whitelist: Vec<String>,
     pub workspace_restriction: bool,
     pub default_provider: String,
@@ -366,10 +396,15 @@ pub struct AppSettings {
     pub network_health_check: bool,
 }
 
+pub fn default_chat_mode() -> String {
+    "build".into()
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
             approval_mode: "approval".into(),
+            chat_mode: "build".into(),
             command_whitelist: vec![
                 "git status".into(),
                 "git diff".into(),
@@ -532,6 +567,7 @@ pub struct MessageUpdateArgs {
     pub tool_calls: Option<Vec<ThreadToolCall>>,
     pub pending: Option<bool>,
     pub error: Option<bool>,
+    pub reasoning_ms: Option<i64>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -587,4 +623,136 @@ pub struct SettingsSetArgs {
 #[derive(Deserialize)]
 pub struct AuditListArgs {
     pub limit: Option<i64>,
+}
+
+
+// ---------- v0.1.4: todos / knowledge / automations / account & sync ----------
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Todo {
+    pub id: String,
+    pub title: String,
+    pub notes: String,
+    pub priority: String,
+    pub due_at: Option<String>,
+    pub completed: bool,
+    pub thread_id: Option<String>,
+    pub project_id: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TodoCreateArgs {
+    pub title: String,
+    pub notes: Option<String>,
+    pub priority: Option<String>,
+    pub due_at: Option<String>,
+    pub thread_id: Option<String>,
+    pub project_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TodoUpdateArgs {
+    pub id: String,
+    pub title: Option<String>,
+    pub notes: Option<String>,
+    pub priority: Option<String>,
+    pub due_at: Option<String>,
+    pub completed: Option<bool>,
+    pub thread_id: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct KnowledgeNote {
+    pub id: String,
+    pub title: String,
+    pub content: String,
+    pub tags: Vec<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KnowledgeSaveArgs {
+    pub id: Option<String>,
+    pub title: String,
+    pub content: String,
+    pub tags: Option<Vec<String>>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Automation {
+    pub id: String,
+    pub name: String,
+    pub prompt: String,
+    pub interval_minutes: i64,
+    pub enabled: bool,
+    pub last_run_at: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutomationSaveArgs {
+    pub id: Option<String>,
+    pub name: String,
+    pub prompt: String,
+    pub interval_minutes: Option<i64>,
+    pub enabled: Option<bool>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountInfo {
+    pub id: String,
+    pub email: String,
+    pub display_name: String,
+    pub created_at: String,
+    pub last_login_at: Option<String>,
+    pub logged_in: bool,
+    pub sync_dir: String,
+    pub sync_endpoint: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountAuthArgs {
+    pub email: String,
+    pub password: String,
+    pub display_name: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncState {
+    pub status: String,
+    pub last_sync_at: Option<String>,
+    pub last_result: Option<String>,
+    pub revision: i64,
+    pub synced_counts: serde_json::Value,
+    pub snapshot_path: String,
+    pub sync_dir: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountSyncArgs {
+    pub sync_dir: Option<String>,
+    pub sync_endpoint: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncResult {
+    pub ok: bool,
+    pub message: String,
+    pub state: SyncState,
 }

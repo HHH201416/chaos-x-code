@@ -1,20 +1,25 @@
 import { create } from "zustand";
 import { api } from "../services/api";
-import { AGENT_TOOLS, buildSystemPrompt, MUTATING_TOOLS } from "../services/tools";
+import { buildSystemPrompt, MUTATING_TOOLS, toolsForMode } from "../services/tools";
 import type {
+  AccountInfo,
   AppSettings,
   Approval,
   ApprovalMode,
   AuditLog,
+  Automation,
   ChaosPaths,
   ChatDone,
+  ChatMode,
   Checkpoint,
   DirEntry,
   FilePreview,
   GitStatus,
+  KnowledgeNote,
   Message,
   ProviderPatch,
   ProviderSummary,
+  SyncState,
   Task,
   TerminalApproval,
   TerminalRun,
@@ -22,6 +27,8 @@ import type {
   Thread,
   ThreadToolCall,
   Toast,
+  Todo,
+  TodoPriority,
   ToolCallRecord,
   UpdateInfo,
   UpdateProgress,
@@ -36,6 +43,29 @@ const uid = () =>
     : Math.random().toString(36).slice(2) + Date.now().toString(36);
 
 const now = () => new Date().toISOString();
+
+const MODE_HINTS: Record<ChatMode, string> = {
+  ask: "只读问答，不修改文件",
+  build: "可调用工具，写入与命令需审批",
+  plan: "先输出实施计划，不直接改文件",
+  goal: "自主多步执行，关键操作仍需审批",
+};
+
+const readFlag = (key: string, fallback: boolean) => {
+  try {
+    const v = localStorage.getItem(key);
+    return v === null ? fallback : v === "1";
+  } catch {
+    return fallback;
+  }
+};
+const writeFlag = (key: string, value: boolean) => {
+  try {
+    localStorage.setItem(key, value ? "1" : "0");
+  } catch {
+    /* ignore */
+  }
+};
 
 interface ActiveDiff {
   key: string;
@@ -59,6 +89,8 @@ interface RunCtx {
   reasoning: string;
   cancelled: boolean;
   pendingApprovalIds: string[];
+  reasoningStart: number | null;
+  reasoningMs: number | null;
 }
 
 interface AppState {
@@ -112,7 +144,20 @@ interface AppState {
   settingsModalOpen: boolean;
   draft: string;
   toasts: Toast[];
-  tokens: { prompt: number; completion: number };
+  tokens: { prompt: number; completion: number; context: number };
+  sidebarCollapsed: boolean;
+  workbenchCollapsed: boolean;
+
+  // v0.1.4: todos / knowledge / automations / account & sync / resource center
+  todos: Todo[];
+  notes: KnowledgeNote[];
+  automations: Automation[];
+  account: AccountInfo | null;
+  syncState: SyncState | null;
+  syncBusy: boolean;
+  resourceOpen: boolean;
+  resourceTab: "board" | "knowledge" | "plugins" | "automations";
+  accountModalOpen: boolean;
 
   // updates (GitHub Releases)
   updateInfo: UpdateInfo | null;
@@ -176,6 +221,34 @@ interface AppState {
   clearCache: () => Promise<void>;
   refreshAudits: () => Promise<void>;
 
+  // v0.1.4 actions
+  toggleSidebar: () => void;
+  toggleWorkbench: () => void;
+  setChatMode: (mode: ChatMode) => Promise<void>;
+  renameThread: (id: string, title: string) => Promise<void>;
+  refreshTodos: () => Promise<void>;
+  createTodo: (input: { title: string; notes?: string; priority?: TodoPriority; dueAt?: string | null }) => Promise<void>;
+  updateTodo: (id: string, patch: { title?: string; notes?: string; priority?: TodoPriority; dueAt?: string | null; completed?: boolean }) => Promise<void>;
+  deleteTodo: (id: string) => Promise<void>;
+  refreshKnowledge: () => Promise<void>;
+  saveKnowledge: (input: { id?: string | null; title: string; content: string; tags?: string[] }) => Promise<KnowledgeNote | null>;
+  deleteKnowledge: (id: string) => Promise<void>;
+  refreshAutomations: () => Promise<void>;
+  saveAutomation: (input: { id?: string | null; name: string; prompt: string; intervalMinutes?: number; enabled?: boolean }) => Promise<Automation | null>;
+  deleteAutomation: (id: string) => Promise<void>;
+  runAutomation: (id: string) => Promise<void>;
+  runDueAutomations: () => Promise<void>;
+  refreshAccount: () => Promise<void>;
+  registerAccount: (input: { email: string; password: string; displayName?: string }) => Promise<boolean>;
+  loginAccount: (input: { email: string; password: string }) => Promise<boolean>;
+  logoutAccount: () => Promise<void>;
+  updateSyncConfig: (input: { syncDir?: string; syncEndpoint?: string }) => Promise<void>;
+  syncNow: () => Promise<void>;
+  openResource: (tab: "board" | "knowledge" | "plugins" | "automations") => void;
+  closeResource: () => void;
+  setAccountModalOpen: (open: boolean) => void;
+  openWorkbenchTab: (tab: WorkbenchTab) => void;
+
   checkUpdate: (opts?: { silent?: boolean }) => Promise<UpdateInfo | null>;
   setUpdateModalOpen: (open: boolean) => void;
   openUpdateUrl: (url: string) => Promise<void>;
@@ -203,6 +276,7 @@ let terminalOutputBound = false;
 export const useApp = create<AppState>((set, get) => {
   const defaultSettings: AppSettings = {
     approvalMode: "approval",
+    chatMode: "build",
     commandWhitelist: ["git status", "git diff", "git log", "ls", "dir", "node -v", "npm -v"],
     workspaceRestriction: true,
     defaultProvider: "deepseek",
@@ -265,8 +339,9 @@ export const useApp = create<AppState>((set, get) => {
     const msgs = s.messages[threadId] || [];
     const sys = buildSystemPrompt({
       workspacePath: s.workspace?.path || null,
-      mode: s.settings.approvalMode,
+      mode: s.settings.chatMode,
       approvalMode: s.settings.approvalMode,
+      chatMode: s.settings.chatMode,
       platform: "Windows x64",
     });
     const out: unknown[] = [{ role: "system", content: sys }];
@@ -302,6 +377,7 @@ export const useApp = create<AppState>((set, get) => {
       createdAt: m.createdAt || now(),
       pending: m.pending,
       error: m.error,
+      reasoningMs: m.reasoningMs ?? null,
     };
     set((s) => ({ messages: { ...s.messages, [m.threadId]: [...(s.messages[m.threadId] || []), local] } }));
     try {
@@ -336,6 +412,7 @@ export const useApp = create<AppState>((set, get) => {
         toolCalls: patch.toolCalls ?? undefined,
         pending: patch.pending,
         error: patch.error,
+        reasoningMs: patch.reasoningMs,
       });
     } catch {
       /* local-only update */
@@ -421,9 +498,16 @@ export const useApp = create<AppState>((set, get) => {
       }
 
       const mode = get().settings.approvalMode;
-      if (mode === "read-only") {
-        setRecord(tc.id, { status: "rejected", error: "只读模式已拒绝", finishedAt: now() });
-        await appendMessage({ threadId, role: "tool", content: "操作被拒绝：当前处于只读模式，禁止写入文件或执行命令。请先用只读工具分析并告知用户需要切换到 Agent 模式。", toolCallId: tc.id });
+      const chatMode = get().settings.chatMode;
+      if (mode === "read-only" || chatMode === "ask" || chatMode === "plan") {
+        const why =
+          chatMode === "ask"
+            ? "当前为 Ask 模式（只读问答），禁止修改文件或执行命令。请直接回答用户，或提示切换到 Build 模式。"
+            : chatMode === "plan"
+              ? "当前为 Plan 模式（先规划不改文件），禁止修改文件或执行命令。请输出实施计划，并提示切换到 Build 模式执行。"
+              : "当前处于只读模式，禁止写入文件或执行命令。请先用只读工具分析并告知用户需要切换到 Build 模式。";
+        setRecord(tc.id, { status: "rejected", error: chatMode === "ask" ? "Ask 模式已拒绝" : chatMode === "plan" ? "Plan 模式已拒绝" : "只读模式已拒绝", finishedAt: now() });
+        await appendMessage({ threadId, role: "tool", content: `操作被拒绝：${why}`, toolCallId: tc.id });
         continue;
       }
 
@@ -498,10 +582,11 @@ export const useApp = create<AppState>((set, get) => {
     const state = get();
     const providerId = state.selectedProviderId;
     const model = state.selectedModel;
-    const maxIter = 8;
     let finalStatus: Task["status"] = "completed";
 
-    for (let iter = 0; iter < maxIter; iter++) {
+    // No hard cap on tool-call rounds: the agent keeps working until it finishes
+    // its answer or the user stops it. Progress is unbounded by design.
+    for (let iter = 0; ; iter++) {
       const cur = get();
       const messages = buildProviderMessages(threadId);
       const requestId = uid();
@@ -516,6 +601,8 @@ export const useApp = create<AppState>((set, get) => {
         reasoning: "",
         cancelled: false,
         pendingApprovalIds: [],
+        reasoningStart: null,
+        reasoningMs: null,
       };
       runs.set(requestId, ctx);
       threadRun.set(threadId, ctx);
@@ -523,16 +610,23 @@ export const useApp = create<AppState>((set, get) => {
 
       let done: ChatDone | null = null;
       try {
-        done = await api.providerChatStream({ requestId, providerId, model, messages, tools: AGENT_TOOLS }, (c) => {
+        const chatModeNow = get().settings.chatMode;
+        done = await api.providerChatStream({ requestId, providerId, model, messages, tools: toolsForMode(chatModeNow) }, (c) => {
           ctx.content += c.delta || "";
           ctx.reasoning += c.reasoning || "";
+          if (c.reasoning && ctx.reasoningStart === null) ctx.reasoningStart = Date.now();
+          if (!c.reasoning && c.delta && ctx.reasoning && ctx.reasoningMs === null) {
+            ctx.reasoningMs = Math.max(1, Date.now() - ctx.reasoningStart!);
+          }
           const threadIdLocal = ctx.threadId;
           const msgId = ctx.assistantMsgId;
           set((s) => ({
             messages: {
               ...s.messages,
               [threadIdLocal]: (s.messages[threadIdLocal] || []).map((m) =>
-                m.id === msgId ? { ...m, content: ctx.content, reasoning: ctx.reasoning || null, pending: true } : m,
+                m.id === msgId
+                  ? { ...m, content: ctx.content, reasoning: ctx.reasoning || null, pending: true, reasoningMs: ctx.reasoningMs }
+                  : m,
               ),
             },
           }));
@@ -558,9 +652,13 @@ export const useApp = create<AppState>((set, get) => {
       }
 
       const tcList = done.toolCalls || [];
+      if ((done.reasoning || ctx.reasoning) && ctx.reasoningMs === null && ctx.reasoningStart !== null) {
+        ctx.reasoningMs = Math.max(1, Date.now() - ctx.reasoningStart);
+      }
       await patchMessage(threadId, assistantMsgId, {
         content: done.content || ctx.content,
         reasoning: done.reasoning || ctx.reasoning || null,
+        reasoningMs: ctx.reasoningMs,
         toolCalls: tcList.length
           ? tcList.map((tc) => ({ id: tc.id, type: "function" as const, function: { name: tc.name, arguments: tc.arguments } }))
           : null,
@@ -568,7 +666,11 @@ export const useApp = create<AppState>((set, get) => {
       });
       if (done.usage) {
         set((s) => ({
-          tokens: { prompt: s.tokens.prompt + (done!.usage?.promptTokens || 0), completion: s.tokens.completion + (done!.usage?.completionTokens || 0) },
+          tokens: {
+            prompt: s.tokens.prompt + (done!.usage?.promptTokens || 0),
+            completion: s.tokens.completion + (done!.usage?.completionTokens || 0),
+            context: done!.usage?.promptTokens || s.tokens.context,
+          },
         }));
       }
 
@@ -599,10 +701,6 @@ export const useApp = create<AppState>((set, get) => {
       await setTaskStatus(taskId, finalStatus);
       return;
     }
-    // Too many iterations
-    get().toast("warning", "已达到自动工具调用上限", "Agent 连续调用工具次数过多，已暂停。请检查任务或继续对话。");
-    await updateThreadStatus(threadId, "completed");
-    await setTaskStatus(taskId, "completed");
   };
 
   const terminalPatchRun = (runId: string, patch: Partial<TerminalRun>) => {
@@ -644,7 +742,7 @@ export const useApp = create<AppState>((set, get) => {
   return {
     ready: false,
     previewMode: !api.isDesktop,
-    appVersion: "0.1.3",
+    appVersion: "0.1.4",
     chaosPaths: null,
 
     providers: [],
@@ -670,7 +768,7 @@ export const useApp = create<AppState>((set, get) => {
     checkpoints: [],
     audits: [],
 
-    activeTab: "diff",
+    activeTab: "files",
     activeDiff: null,
     preview: null,
     git: null,
@@ -685,7 +783,18 @@ export const useApp = create<AppState>((set, get) => {
     settingsModalOpen: false,
     draft: "",
     toasts: [],
-    tokens: { prompt: 0, completion: 0 },
+    tokens: { prompt: 0, completion: 0, context: 0 },
+    sidebarCollapsed: readFlag("chaos.ui.sidebarCollapsed", false),
+    workbenchCollapsed: readFlag("chaos.ui.workbenchCollapsed", false),
+    todos: [],
+    notes: [],
+    automations: [],
+    account: null,
+    syncState: null,
+    syncBusy: false,
+    resourceOpen: false,
+    resourceTab: "board",
+    accountModalOpen: false,
 
     updateInfo: null,
     updateChecking: false,
@@ -714,7 +823,7 @@ export const useApp = create<AppState>((set, get) => {
         });
       }
       try {
-        const [paths, settings, providers, vaultList, projects, threads, tasks, checkpoints, approvals] = await Promise.all([
+        const [paths, settings, providers, vaultList, projects, threads, tasks, checkpoints, approvals, todos, notes, automations, account, syncState] = await Promise.all([
           api.chaosInit(),
           api.settingsGet(),
           api.providerList(),
@@ -724,6 +833,11 @@ export const useApp = create<AppState>((set, get) => {
           api.taskList(),
           api.checkpointList(),
           api.approvalList(),
+          api.todoList().catch(() => [] as Todo[]),
+          api.knowledgeList().catch(() => [] as KnowledgeNote[]),
+          api.automationList().catch(() => [] as Automation[]),
+          api.accountGet().catch(() => null),
+          api.syncStatus().catch(() => null),
         ]);
         const vault: Record<string, VaultStatus> = {};
         vaultList.forEach((v) => (vault[v.providerId] = v));
@@ -739,7 +853,7 @@ export const useApp = create<AppState>((set, get) => {
           }
         }
         const model = prov ? (prov.models.some((m) => m.id === settings.defaultModel) ? settings.defaultModel : prov.defaultModel || prov.models[0]?.id || "") : "";
-        const info = await api.appInfo().catch(() => ({ version: "0.1.3", platform: "windows-x64", chaosRoot: paths.root }));
+        const info = await api.appInfo().catch(() => ({ version: "0.1.4", platform: "windows-x64", chaosRoot: paths.root }));
 
         set({
           chaosPaths: paths,
@@ -753,7 +867,12 @@ export const useApp = create<AppState>((set, get) => {
           tasks,
           checkpoints,
           approvals: approvals.filter((a) => a.status === "pending" || a.status === "approved"),
-          appVersion: info.version || "0.1.3",
+          todos,
+          notes,
+          automations,
+          account,
+          syncState,
+          appVersion: info.version || "0.1.4",
           ready: true,
         });
 
@@ -831,6 +950,9 @@ export const useApp = create<AppState>((set, get) => {
     },
     updateSettings: async (patch) => {
       const next = { ...get().settings, ...patch };
+      if (patch.chatMode) {
+        next.approvalMode = patch.chatMode === "ask" || patch.chatMode === "plan" ? "read-only" : "approval";
+      }
       set({ settings: next });
       try {
         await api.settingsSet(next);
@@ -952,7 +1074,8 @@ export const useApp = create<AppState>((set, get) => {
     openFile: async (path) => {
       try {
         const file = await api.readFile(path);
-        set({ preview: file, activeTab: "preview" });
+        set({ preview: file, activeTab: "files", workbenchCollapsed: false });
+        writeFlag("chaos.ui.workbenchCollapsed", false);
       } catch (e) {
         get().toast("error", "无法预览文件", errMsg(e));
       }
@@ -977,8 +1100,17 @@ export const useApp = create<AppState>((set, get) => {
     selectThread: async (id) => {
       set({ activeThreadId: id });
       try {
-        const msgs = await api.messageList(id);
-        set((s) => ({ messages: { ...s.messages, [id]: msgs } }));
+        const [msgs, records] = await Promise.all([
+          api.messageList(id),
+          api.toolCallList(id).catch(() => [] as ToolCallRecord[]),
+        ]);
+        set((s) => {
+          // Keep live in-memory records (possibly streaming) and backfill persisted ones
+          // so historical tool cards show their real status, arguments and results.
+          const merged = { ...s.toolRecords };
+          for (const r of records) if (!merged[r.id]) merged[r.id] = r;
+          return { messages: { ...s.messages, [id]: msgs }, toolRecords: merged };
+        });
         const t = get().threads.find((x) => x.id === id);
         if (t?.providerId && t.providerId !== get().selectedProviderId) {
           const p = get().providers.find((x) => x.id === t.providerId);
@@ -1342,6 +1474,246 @@ export const useApp = create<AppState>((set, get) => {
       } catch {
         /* ignore */
       }
+    },
+
+    toggleSidebar: () => {
+      const next = !get().sidebarCollapsed;
+      set({ sidebarCollapsed: next });
+      writeFlag("chaos.ui.sidebarCollapsed", next);
+    },
+    toggleWorkbench: () => {
+      const next = !get().workbenchCollapsed;
+      set({ workbenchCollapsed: next });
+      writeFlag("chaos.ui.workbenchCollapsed", next);
+    },
+    setChatMode: async (mode) => {
+      const approvalMode: ApprovalMode = mode === "ask" || mode === "plan" ? "read-only" : "approval";
+      await get().updateSettings({ chatMode: mode, approvalMode });
+      get().toast("info", `已切换到 ${mode === "ask" ? "Ask" : mode === "build" ? "Build" : mode === "plan" ? "Plan" : "Goal"} 模式`, MODE_HINTS[mode]);
+    },
+    renameThread: async (id, title) => {
+      const next = title.trim();
+      if (!next) return;
+      try {
+        const updated = await api.threadUpdate({ id, title: next });
+        set((s) => ({ threads: s.threads.map((t) => (t.id === id ? { ...t, ...updated } : t)) }));
+      } catch (e) {
+        get().toast("error", "重命名会话失败", errMsg(e));
+      }
+    },
+
+    refreshTodos: async () => {
+      try {
+        set({ todos: await api.todoList() });
+      } catch {
+        /* ignore */
+      }
+    },
+    createTodo: async (input) => {
+      const title = input.title.trim();
+      if (!title) return;
+      try {
+        const todo = await api.todoCreate({
+          title,
+          notes: input.notes?.trim() || "",
+          priority: input.priority || "medium",
+          dueAt: input.dueAt || null,
+          threadId: get().activeThreadId,
+          projectId: get().workspace?.id || null,
+        });
+        set((s) => ({ todos: [todo, ...s.todos] }));
+      } catch (e) {
+        get().toast("error", "创建待办失败", errMsg(e));
+      }
+    },
+    updateTodo: async (id, patch) => {
+      try {
+        const updated = await api.todoUpdate({ id, ...patch });
+        set((s) => ({ todos: s.todos.map((t) => (t.id === id ? updated : t)) }));
+      } catch (e) {
+        get().toast("error", "更新待办失败", errMsg(e));
+      }
+    },
+    deleteTodo: async (id) => {
+      try {
+        await api.todoDelete(id);
+        set((s) => ({ todos: s.todos.filter((t) => t.id !== id) }));
+      } catch (e) {
+        get().toast("error", "删除待办失败", errMsg(e));
+      }
+    },
+
+    refreshKnowledge: async () => {
+      try {
+        set({ notes: await api.knowledgeList() });
+      } catch {
+        /* ignore */
+      }
+    },
+    saveKnowledge: async (input) => {
+      const title = input.title.trim();
+      if (!title) {
+        get().toast("warning", "知识条目标题不能为空");
+        return null;
+      }
+      try {
+        const saved = await api.knowledgeSave({ id: input.id || null, title, content: input.content, tags: input.tags });
+        set((s) => ({
+          notes: s.notes.some((n) => n.id === saved.id) ? s.notes.map((n) => (n.id === saved.id ? saved : n)) : [saved, ...s.notes],
+        }));
+        get().toast("success", input.id ? "知识条目已更新" : "知识条目已保存");
+        return saved;
+      } catch (e) {
+        get().toast("error", "保存知识条目失败", errMsg(e));
+        return null;
+      }
+    },
+    deleteKnowledge: async (id) => {
+      try {
+        await api.knowledgeDelete(id);
+        set((s) => ({ notes: s.notes.filter((n) => n.id !== id) }));
+      } catch (e) {
+        get().toast("error", "删除知识条目失败", errMsg(e));
+      }
+    },
+
+    refreshAutomations: async () => {
+      try {
+        set({ automations: await api.automationList() });
+      } catch {
+        /* ignore */
+      }
+    },
+    saveAutomation: async (input) => {
+      if (!input.name.trim() || !input.prompt.trim()) {
+        get().toast("warning", "请填写自动化任务名称与指令");
+        return null;
+      }
+      try {
+        const saved = await api.automationSave({
+          id: input.id || null,
+          name: input.name.trim(),
+          prompt: input.prompt.trim(),
+          intervalMinutes: input.intervalMinutes ?? 0,
+          enabled: input.enabled ?? true,
+        });
+        set((s) => ({
+          automations: s.automations.some((a) => a.id === saved.id) ? s.automations.map((a) => (a.id === saved.id ? saved : a)) : [saved, ...s.automations],
+        }));
+        get().toast("success", input.id ? "自动化任务已更新" : "自动化任务已创建");
+        return saved;
+      } catch (e) {
+        get().toast("error", "保存自动化任务失败", errMsg(e));
+        return null;
+      }
+    },
+    deleteAutomation: async (id) => {
+      try {
+        await api.automationDelete(id);
+        set((s) => ({ automations: s.automations.filter((a) => a.id !== id) }));
+      } catch (e) {
+        get().toast("error", "删除自动化任务失败", errMsg(e));
+      }
+    },
+    runAutomation: async (id) => {
+      const a = get().automations.find((x) => x.id === id);
+      if (!a) return;
+      if (Object.values(get().runningThreads).some(Boolean)) {
+        get().toast("warning", "有任务正在运行", "请等待当前会话结束后再运行自动化任务");
+        return;
+      }
+      try {
+        const updated = await api.automationMarkRun(id);
+        set((s) => ({ automations: s.automations.map((x) => (x.id === id ? updated : x)) }));
+      } catch {
+        /* mark is best-effort */
+      }
+      await get().newThread();
+      await get().sendMessage(a.prompt);
+    },
+    runDueAutomations: async () => {
+      const s = get();
+      if (!s.ready || Object.values(s.runningThreads).some(Boolean)) return;
+      const due = s.automations.find((a) => {
+        if (!a.enabled || a.intervalMinutes <= 0) return false;
+        if (!a.lastRunAt) return true;
+        const last = Date.parse(a.lastRunAt);
+        return !Number.isFinite(last) || Date.now() - last >= a.intervalMinutes * 60_000;
+      });
+      if (due) await get().runAutomation(due.id);
+    },
+
+    refreshAccount: async () => {
+      try {
+        const [account, syncState] = await Promise.all([api.accountGet(), api.syncStatus()]);
+        set({ account, syncState });
+      } catch {
+        /* ignore */
+      }
+    },
+    registerAccount: async (input) => {
+      try {
+        const account = await api.accountRegister(input);
+        set({ account });
+        get().toast("success", "注册成功", `已登录 ${account.email}`);
+        await get().refreshAccount();
+        return true;
+      } catch (e) {
+        get().toast("error", "注册失败", errMsg(e));
+        return false;
+      }
+    },
+    loginAccount: async (input) => {
+      try {
+        const account = await api.accountLogin(input);
+        set({ account });
+        get().toast("success", "登录成功", `欢迎回来，${account.displayName || account.email}`);
+        await get().refreshAccount();
+        return true;
+      } catch (e) {
+        get().toast("error", "登录失败", errMsg(e));
+        return false;
+      }
+    },
+    logoutAccount: async () => {
+      try {
+        const account = await api.accountLogout();
+        set({ account });
+        get().toast("info", "已退出登录", "本地会话与数据保持不变，可随时重新登录同步");
+      } catch (e) {
+        get().toast("error", "退出登录失败", errMsg(e));
+      }
+    },
+    updateSyncConfig: async (input) => {
+      try {
+        const account = await api.accountUpdateSync(input);
+        set({ account });
+        await get().refreshAccount();
+        get().toast("success", "同步配置已保存");
+      } catch (e) {
+        get().toast("error", "保存同步配置失败", errMsg(e));
+      }
+    },
+    syncNow: async () => {
+      if (get().syncBusy) return;
+      set({ syncBusy: true });
+      try {
+        const res = await api.syncNow();
+        set({ syncState: res.state });
+        get().toast("success", "同步完成", res.message);
+        await get().refreshAudits();
+      } catch (e) {
+        get().toast("error", "同步失败", errMsg(e));
+      } finally {
+        set({ syncBusy: false });
+      }
+    },
+    openResource: (tab) => set({ resourceOpen: true, resourceTab: tab }),
+    closeResource: () => set({ resourceOpen: false }),
+    setAccountModalOpen: (open) => set({ accountModalOpen: open }),
+    openWorkbenchTab: (tab) => {
+      set({ activeTab: tab, workbenchCollapsed: false });
+      writeFlag("chaos.ui.workbenchCollapsed", false);
     },
 
     checkUpdate: async (opts) => {

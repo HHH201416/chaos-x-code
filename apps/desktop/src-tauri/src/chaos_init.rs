@@ -32,6 +32,9 @@ pub fn compute_paths() -> ChaosPaths {
         themes_dir: s(root.join("themes")),
         sessions_dir: s(root.join("sessions")),
         database_file: s(root.join("chaos.db")),
+        account_file: s(root.join("account.json")),
+        sync_state_file: s(root.join("sync_state.json")),
+        outbox_dir: s(root.join("outbox")),
         root: s(root),
         created: false,
     }
@@ -48,9 +51,19 @@ pub fn init_chaos() -> Result<ChaosPaths, String> {
     let mut paths = compute_paths();
     let root = PathBuf::from(&paths.root);
     let existed = root.exists();
-    for dir in [&paths.root, &paths.logs_dir, &paths.cache_dir, &paths.vault_dir, &paths.themes_dir, &paths.sessions_dir] {
+    let sync_dir = root.join("sync");
+    for dir in [
+        &paths.root,
+        &paths.logs_dir,
+        &paths.cache_dir,
+        &paths.vault_dir,
+        &paths.themes_dir,
+        &paths.sessions_dir,
+        &paths.outbox_dir,
+    ] {
         fs::create_dir_all(dir).map_err(|e| format!("创建目录 {} 失败：{}", dir, e))?;
     }
+    fs::create_dir_all(&sync_dir).map_err(|e| format!("创建同步目录失败：{}", e))?;
 
     let config_file = PathBuf::from(&paths.config_file);
     let mut created_config = false;
@@ -86,6 +99,36 @@ pub fn init_chaos() -> Result<ChaosPaths, String> {
     let projects_file = PathBuf::from(&paths.projects_file);
     if !projects_file.exists() {
         write_json_pretty(&projects_file, &json!({ "schemaVersion": 1, "projects": [] }))?;
+    }
+
+    // v0.1.4: account + sync state + local cloud-sync mirror directory.
+    let account_file = PathBuf::from(&paths.account_file);
+    if !account_file.exists() {
+        write_json_pretty(
+            &account_file,
+            &json!({
+                "schemaVersion": 1,
+                "account": null,
+                "syncDir": sync_dir.to_string_lossy().to_string(),
+                "syncEndpoint": ""
+            }),
+        )?;
+    }
+    let sync_state_file = PathBuf::from(&paths.sync_state_file);
+    if !sync_state_file.exists() {
+        let snapshot = sync_dir.join("snapshot.json");
+        write_json_pretty(
+            &sync_state_file,
+            &json!({
+                "schemaVersion": 1,
+                "status": "idle",
+                "lastSyncAt": null,
+                "lastResult": null,
+                "revision": 0,
+                "syncedCounts": {},
+                "snapshotPath": snapshot.to_string_lossy().to_string()
+            }),
+        )?;
     }
 
     paths.created = created_config || !existed;

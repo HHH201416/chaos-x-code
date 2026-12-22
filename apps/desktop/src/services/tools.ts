@@ -139,24 +139,51 @@ export const TOOL_LABELS: Record<string, { label: string; verb: string }> = {
   rollback: { label: "回滚检查点", verb: "rollback" },
 };
 
+/** Tools exposed to the model for a given chat mode. Ask / Plan are strictly read-only. */
+export function toolsForMode(chatMode: string): typeof AGENT_TOOLS {
+  if (chatMode === "ask" || chatMode === "plan") {
+    return AGENT_TOOLS.filter((t) => READONLY_TOOLS.has(t.function.name));
+  }
+  return AGENT_TOOLS;
+}
+
+const MODE_PROMPTS: Record<string, { label: string; desc: string; extra: string }> = {
+  ask: {
+    label: "Ask 模式（只读问答）",
+    desc: "只能调用只读工具（read_file / list_files / search_code / git_status / git_diff），禁止修改任何文件或执行命令。",
+    extra: "直接、准确地回答用户的问题；如需查阅代码请调用只读工具。若用户要求修改文件，请说明切换到 Build 模式后即可执行。",
+  },
+  build: {
+    label: "Build 模式（编码构建）",
+    desc: "可调用全部工具；写入文件、修改文件与执行命令必须经用户人工审批后才会生效。",
+    extra: "按需读取代码、提出并直接实施修改；修改前确保已充分理解现有实现。",
+  },
+  plan: {
+    label: "Plan 模式（先规划不改文件）",
+    desc: "只读调研，只能调用只读工具；禁止修改文件或执行命令。",
+    extra: "先调研必要上下文，然后输出结构清晰的分步实施计划（目标、涉及文件、每一步改动、风险与验证方式），不要直接改代码。",
+  },
+  goal: {
+    label: "Goal 模式（自主多步执行）",
+    desc: "围绕用户目标自主多步执行，可持续调用工具直到目标完成；关键写入与命令仍需用户审批。",
+    extra: "自主拆解目标并持续推进：先调研，再修改，再验证；遇到失败自行分析并修正；不要中途停下等待确认，直到目标达成或确实需要用户决策。",
+  },
+};
+
 export function buildSystemPrompt(opts: {
   workspacePath: string | null;
   mode: string;
   platform: string;
   approvalMode: string;
+  chatMode?: string;
 }): string {
   const ws = opts.workspacePath || "(未选择工作区)";
-  const modeDesc =
-    opts.approvalMode === "read-only"
-      ? "只读模式：只能调用只读工具，任何写入或命令都会被拒绝。"
-      : opts.approvalMode === "auto"
-        ? "自动模式：工具调用会被自动批准执行，但仍会记录审计日志。"
-        : "审批模式：写入文件、修改文件和运行命令需要用户人工审批后才生效。";
+  const cm = MODE_PROMPTS[opts.chatMode || "build"] || MODE_PROMPTS.build;
   return [
     "你是 Chaos X Code 内置的本地编程 Agent，运行在用户的 Windows 桌面上。",
     `当前工作区：${ws}`,
     `运行平台：${opts.platform}`,
-    `当前操作模式：${opts.mode}（${modeDesc}）`,
+    `当前对话模式：${cm.label} —— ${cm.desc}`,
     "",
     "工作准则：",
     "1. 先使用 read_file / list_files / search_code 了解真实代码，不要臆测不存在的文件或 API。",
@@ -166,5 +193,6 @@ export function buildSystemPrompt(opts: {
     "5. 路径一律使用相对于工作区的路径（例如 src/main.ts），禁止访问工作区之外的文件。",
     "6. 回答使用简体中文，简洁、直接、可执行；涉及代码时使用 Markdown 代码块并标注语言。",
     "7. 不要声称已经完成尚未通过工具执行的事情。",
+    `8. 当前模式要求：${cm.extra}`,
   ].join("\n");
 }

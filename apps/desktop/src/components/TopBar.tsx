@@ -1,35 +1,37 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Check,
-  ChevronDown,
+  Cloud,
+  CloudOff,
   Download,
-  Eye,
-  FolderOpen,
-  KeyRound,
+  ListTree,
+  MessageCircleQuestion,
   Play,
   RefreshCw,
   Settings2,
-  ShieldCheck,
   Square,
-  Zap,
+  Target,
+  UserRound,
+  Wrench,
 } from "lucide-react";
 import { useApp } from "../stores/useApp";
+import type { ChatMode } from "../services/types";
 import { ProviderSelector } from "./ProviderSelector";
+import { WorkspaceSwitcher } from "./WorkspaceSwitcher";
+import { LogoMark } from "./Logo";
 
-const MODES = [
-  { value: "approval" as const, label: "Agent", icon: ShieldCheck, hint: "Agent 模式：只读工具自动执行，写入文件与运行命令需人工审批" },
-  { value: "read-only" as const, label: "只读", icon: Eye, hint: "只读模式：仅允许读取、搜索与查看 Git，不产生任何写入" },
-  { value: "auto" as const, label: "自动", icon: Zap, hint: "自动模式：工具调用自动批准并执行，全程记录审计日志，可回滚" },
+const MODES: { id: ChatMode; label: string; icon: typeof Wrench; hint: string }[] = [
+  { id: "ask", label: "Ask", icon: MessageCircleQuestion, hint: "Ask：只读问答，不修改文件" },
+  { id: "build", label: "Build", icon: Wrench, hint: "Build：可调用工具，写入与命令需审批" },
+  { id: "plan", label: "Plan", icon: ListTree, hint: "Plan：先输出实施计划，不直接改文件" },
+  { id: "goal", label: "Goal", icon: Target, hint: "Goal：自主多步执行，关键操作仍需审批" },
 ];
 
 export function TopBar() {
-  const workspace = useApp((s) => s.workspace);
-  const projects = useApp((s) => s.projects);
   const appVersion = useApp((s) => s.appVersion);
   const settings = useApp((s) => s.settings);
-  const updateSettings = useApp((s) => s.updateSettings);
-  const selectWorkspace = useApp((s) => s.selectWorkspace);
-  const openWorkspacePath = useApp((s) => s.openWorkspacePath);
+  const setChatMode = useApp((s) => s.setChatMode);
+  const threads = useApp((s) => s.threads);
   const activeThreadId = useApp((s) => s.activeThreadId);
   const runningThreads = useApp((s) => s.runningThreads);
   const waitingApprovals = useApp((s) => s.waitingApprovals);
@@ -37,126 +39,114 @@ export function TopBar() {
   const sendMessage = useApp((s) => s.sendMessage);
   const setDraft = useApp((s) => s.setDraft);
   const stopRun = useApp((s) => s.stopRun);
-  const setActiveTab = useApp((s) => s.setActiveTab);
-  const activeTab = useApp((s) => s.activeTab);
-  const setSettingsModal = useApp((s) => s.setSettingsModal);
-  const providers = useApp((s) => s.providers);
+  const openWorkbenchTab = useApp((s) => s.openWorkbenchTab);
+  const toggleWorkbench = useApp((s) => s.toggleWorkbench);
+  const workbenchCollapsed = useApp((s) => s.workbenchCollapsed);
   const updateInfo = useApp((s) => s.updateInfo);
   const updateChecking = useApp((s) => s.updateChecking);
   const checkUpdate = useApp((s) => s.checkUpdate);
   const setUpdateModalOpen = useApp((s) => s.setUpdateModalOpen);
+  const account = useApp((s) => s.account);
+  const syncState = useApp((s) => s.syncState);
+  const syncBusy = useApp((s) => s.syncBusy);
+  const syncNow = useApp((s) => s.syncNow);
+  const setAccountModalOpen = useApp((s) => s.setAccountModalOpen);
 
-  const [wsOpen, setWsOpen] = useState(false);
-  const wsRef = useRef<HTMLDivElement>(null);
+  const [modeOpen, setModeOpen] = useState(false);
+  const modeRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!wsOpen) return;
+    if (!modeOpen) return;
     const onDown = (e: MouseEvent) => {
-      if (wsRef.current && !wsRef.current.contains(e.target as Node)) setWsOpen(false);
+      if (modeRef.current && !modeRef.current.contains(e.target as Node)) setModeOpen(false);
     };
     document.addEventListener("mousedown", onDown);
     return () => document.removeEventListener("mousedown", onDown);
-  }, [wsOpen]);
+  }, [modeOpen]);
 
+  const thread = threads.find((t) => t.id === activeThreadId);
   const running = !!(activeThreadId && runningThreads[activeThreadId]);
   const waiting = !!(activeThreadId && waitingApprovals[activeThreadId]);
-  const anyReady = providers.some((p) => p.status === "ready");
+  const mode = MODES.find((m) => m.id === settings.chatMode) || MODES[1];
+  const ModeIcon = mode.icon;
+  const loggedIn = !!account?.loggedIn;
+  const syncLabel = syncBusy ? "同步中" : loggedIn ? (syncState?.status === "synced" ? "已同步" : "待同步") : "未登录";
 
   return (
-    <header className="relative z-20 flex h-[52px] flex-shrink-0 items-center gap-3 px-3.5">
-      {/* Left: brand */}
-      <div className="flex items-center gap-2.5 w-[236px] flex-shrink-0">
-        <div className="flex h-[30px] w-[30px] items-center justify-center">
-          <LogoMini />
+    <header className="app-topbar">
+      {/* Left: brand + current workspace */}
+      <div className="flex min-w-0 flex-shrink-0 items-center gap-2.5">
+        <div className="flex h-[30px] w-[30px] flex-shrink-0 items-center justify-center">
+          <LogoMark size={28} />
         </div>
-        <div className="flex items-baseline gap-2 min-w-0">
-          <span className="text-[14.5px] font-semibold tracking-[-0.01em] text-white whitespace-nowrap">
+        <div className="hidden items-baseline gap-1.5 md:flex">
+          <span className="whitespace-nowrap text-[14px] font-semibold tracking-[-0.01em] text-white">
             Chaos <span className="text-[var(--accent-bright)]">X</span> Code
           </span>
-          <span className="chip !h-[18px] !px-1.5 !text-[10px] !text-[var(--text-sub)]">v{appVersion}</span>
+          <span className="chip !h-[17px] !px-1.5 !text-[9.5px] !text-[var(--text-sub)]">v{appVersion}</span>
         </div>
+        <span className="mx-0.5 hidden h-4 w-px bg-[var(--border)] lg:block" />
+        <WorkspaceSwitcher variant="topbar" />
       </div>
 
-      {/* Center: workspace + mode + provider */}
-      <div className="flex flex-1 items-center justify-center gap-2 min-w-0">
-        <div className="relative" ref={wsRef}>
+      {/* Center: conversation title + mode + provider/model */}
+      <div className="flex min-w-0 flex-1 items-center justify-center gap-2">
+        {thread && (
+          <span className="hidden max-w-[150px] truncate text-[12.5px] font-medium text-[var(--text-sub)] lg:inline" title={thread.title}>
+            {thread.title}
+          </span>
+        )}
+
+        <div className="relative flex-shrink-0" ref={modeRef}>
           <button
             type="button"
-            onClick={() => setWsOpen((v) => !v)}
-            className="btn h-[32px] max-w-[220px] !rounded-[10px] !bg-white/[0.035]"
-            title={workspace ? `当前工作区：${workspace.path}` : "选择工作区文件夹"}
+            onClick={() => setModeOpen((v) => !v)}
+            title={`${mode.hint}（点击切换模式）`}
+            className="flex h-[32px] items-center gap-1.5 rounded-[10px] border border-[var(--border)] bg-white/[0.035] px-2.5 text-[12.5px] font-medium text-[var(--text-main)] transition-colors hover:border-[var(--border-strong)] hover:bg-white/[0.06] active:scale-[0.96]"
           >
-            <FolderOpen size={15} className="text-[var(--accent-bright)] flex-shrink-0" />
-            <span className="truncate max-w-[130px] text-[12.5px]">{workspace ? workspace.name : "选择工作区"}</span>
-            <ChevronDown size={14} className={`text-[var(--text-faint)] transition-transform duration-150 ${wsOpen ? "rotate-180" : ""}`} />
+            <ModeIcon size={14} className="text-[var(--accent-bright)]" />
+            <span>{mode.label}</span>
+            <span className={`h-[6px] w-[6px] rounded-full ${waiting ? "bg-[var(--warning)] dot-pulse" : running ? "bg-[var(--accent)] dot-pulse" : "bg-[var(--success)]"}`} />
           </button>
-          {wsOpen && (
+          {modeOpen && (
             <div
-              className="anim-drop absolute left-0 top-[38px] z-50 w-[290px] rounded-[12px] p-1.5"
-              style={{ background: "rgba(19,26,41,0.98)", border: "1px solid var(--border-strong)", boxShadow: "var(--shadow-pop)" }}
+              className="anim-drop absolute left-1/2 top-[38px] z-50 w-[250px] -translate-x-1/2 rounded-[12px] p-1.5"
+              style={{ background: "rgba(17,24,39,0.985)", border: "1px solid var(--border-strong)", boxShadow: "var(--shadow-pop)", backdropFilter: "blur(18px)" }}
             >
-              <div className="px-2 pb-1 pt-1.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--text-faint)]">最近工作区</div>
-              {projects.length === 0 && <div className="px-2 py-2 text-[12px] text-[var(--text-faint)]">还没有打开过工作区</div>}
-              {projects.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => {
-                    setWsOpen(false);
-                    void openWorkspacePath(p.path);
-                  }}
-                  className="flex w-full items-center gap-2 rounded-[9px] px-2 py-2 text-left transition-colors hover:bg-white/[0.06]"
-                >
-                  <FolderOpen size={15} className="flex-shrink-0 text-[var(--accent-bright)]" />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[12.5px] font-medium">{p.name}</span>
-                    <span className="block truncate text-[11px] text-[var(--text-faint)]">{p.path}</span>
-                  </span>
-                  {workspace?.id === p.id && <Check size={14} className="text-[var(--success)]" />}
-                </button>
-              ))}
-              <div className="my-1 h-px bg-[var(--border)]" />
-              <button
-                type="button"
-                onClick={() => {
-                  setWsOpen(false);
-                  void selectWorkspace();
-                }}
-                className="btn btn-ghost btn-sm w-full !justify-start"
-              >
-                <FolderOpen size={14} />
-                选择其他文件夹…
-              </button>
+              <div className="px-2 pb-1 pt-1 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--text-faint)]">对话模式</div>
+              {MODES.map((m) => {
+                const Icon = m.icon;
+                const active = settings.chatMode === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => {
+                      setModeOpen(false);
+                      void setChatMode(m.id);
+                    }}
+                    className={`flex w-full items-start gap-2 rounded-[9px] px-2 py-2 text-left transition-colors hover:bg-white/[0.06] ${active ? "bg-[var(--accent-soft)]" : ""}`}
+                  >
+                    <Icon size={15} className={`mt-0.5 flex-shrink-0 ${active ? "text-[var(--accent-bright)]" : "text-[var(--text-sub)]"}`} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[12.5px] font-medium text-[var(--text-main)]">{m.label}</span>
+                      <span className="mt-0.5 block text-[11px] leading-snug text-[var(--text-faint)]">{m.hint.split("：")[1]}</span>
+                    </span>
+                    {active && <Check size={14} className="mt-0.5 flex-shrink-0 text-[var(--accent-bright)]" />}
+                  </button>
+                );
+              })}
             </div>
           )}
-        </div>
-
-        <div className="seg flex-shrink-0" role="tablist" aria-label="操作模式">
-          {MODES.map((m) => {
-            const Icon = m.icon;
-            const active = settings.approvalMode === m.value;
-            return (
-              <button
-                key={m.value}
-                type="button"
-                title={m.hint}
-                onClick={() => void updateSettings({ approvalMode: m.value })}
-                className={`seg-item ${active ? "active" : ""}`}
-              >
-                <Icon size={13.5} />
-                {m.label}
-              </button>
-            );
-          })}
         </div>
 
         <ProviderSelector />
       </div>
 
-      {/* Right: run / settings / keys */}
-      <div className="flex items-center gap-1.5 flex-shrink-0">
+      {/* Right: run/stop, update, settings, account, sync */}
+      <div className="flex flex-shrink-0 items-center gap-1.5">
         {running ? (
-          <button type="button" className="btn btn-danger btn-sm h-[32px] px-3" onClick={() => void stopRun()} title="停止当前任务（会取消正在进行的生成与待审批操作）">
+          <button type="button" className="btn btn-danger btn-sm h-[32px] px-3" onClick={() => void stopRun()} title="停止当前任务（会取消生成与待审批操作）">
             <Square size={12} fill="currentColor" />
             停止
           </button>
@@ -176,6 +166,7 @@ export function TopBar() {
             运行
           </button>
         )}
+
         <button
           type="button"
           className={`icon-btn relative ${updateInfo?.hasUpdate ? "!text-[#86efac]" : ""}`}
@@ -191,35 +182,56 @@ export function TopBar() {
             <span className="absolute right-[5px] top-[5px] h-[6px] w-[6px] rounded-full bg-[#22c55e] shadow-[0_0_6px_rgba(34,197,94,0.9)]" />
           )}
         </button>
+
         <button
           type="button"
-          className={`icon-btn ${activeTab === "settings" ? "is-active" : ""}`}
-          title="设置"
-          onClick={() => setActiveTab("settings")}
+          className={`icon-btn ${!workbenchCollapsed ? "is-active" : ""}`}
+          title={workbenchCollapsed ? "展开右侧工作台" : "收起右侧工作台"}
+          onClick={toggleWorkbench}
         >
+          <ListTree size={16} />
+        </button>
+        <button type="button" className="icon-btn" title="设置" onClick={() => openWorkbenchTab("settings")}>
           <Settings2 size={17} />
         </button>
+
         <button
           type="button"
-          onClick={() => setSettingsModal(true)}
-          title={anyReady ? "Provider 与 API 状态：已就绪（内置或已配置）" : "Provider 与 API 状态：待配置，点击配置"}
-          className="ml-0.5 flex h-[32px] items-center gap-2 rounded-[10px] border px-2.5 transition-colors hover:border-[var(--border-strong)] hover:bg-white/[0.05]"
+          onClick={() => {
+            if (!loggedIn) {
+              setAccountModalOpen(true);
+              return;
+            }
+            void syncNow();
+          }}
+          title={loggedIn ? (syncBusy ? "正在同步…" : "点击立即同步到同步目录") : "尚未登录，点击登录 / 注册并开启同步"}
+          className="flex h-[32px] items-center gap-1.5 rounded-[10px] border border-[var(--border)] bg-white/[0.03] px-2 text-[11.5px] text-[var(--text-sub)] transition-colors hover:border-[var(--border-strong)] hover:bg-white/[0.06] hover:text-[var(--text-main)] active:scale-[0.96]"
+        >
+          {loggedIn ? (
+            <Cloud size={14} className={syncState?.status === "synced" ? "text-[#86efac]" : "text-[#fcd34d]"} />
+          ) : (
+            <CloudOff size={14} className="text-[var(--text-faint)]" />
+          )}
+          <span className="hidden lg:inline">{syncLabel}</span>
+          <span className={`h-[6px] w-[6px] rounded-full ${loggedIn ? (syncState?.status === "synced" ? "bg-[var(--success)]" : "bg-[var(--warning)]") : "bg-white/25"}`} />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setAccountModalOpen(true)}
+          title={loggedIn ? `账号：${account?.displayName || account?.email}` : "登录 / 注册"}
+          className="flex h-[32px] max-w-[132px] items-center gap-1.5 rounded-[10px] border px-2 text-[12px] font-medium transition-colors hover:border-[var(--border-strong)] hover:bg-white/[0.06] active:scale-[0.96]"
           style={{
-            borderColor: anyReady ? "rgba(34,197,94,0.28)" : "rgba(245,158,11,0.32)",
-            background: anyReady ? "rgba(34,197,94,0.08)" : "rgba(245,158,11,0.08)",
+            borderColor: loggedIn ? "rgba(34,197,94,0.28)" : "var(--border)",
+            background: loggedIn ? "rgba(34,197,94,0.08)" : "rgba(255,255,255,0.03)",
           }}
         >
-          <KeyRound size={14} className={anyReady ? "text-[#86efac]" : "text-[#fcd34d]"} />
-          <span className={`h-[6px] w-[6px] rounded-full ${anyReady ? "bg-[var(--success)]" : "bg-[var(--warning)]"}`} />
-          <span className="text-[12px] font-medium text-[var(--text-main)] whitespace-nowrap">{anyReady ? "API 已就绪" : "API 待配置"}</span>
-          {waiting && <span className="h-[6px] w-[6px] rounded-full bg-[var(--warning)] dot-pulse" />}
+          <span className={`flex h-[20px] w-[20px] flex-shrink-0 items-center justify-center rounded-full ${loggedIn ? "bg-[rgba(34,197,94,0.22)] text-[#86efac]" : "bg-white/[0.07] text-[var(--text-sub)]"}`}>
+            <UserRound size={12.5} />
+          </span>
+          <span className="truncate">{loggedIn ? account?.displayName || account?.email : "登录"}</span>
         </button>
       </div>
     </header>
   );
-}
-
-import { LogoMark } from "./Logo";
-function LogoMini() {
-  return <LogoMark size={28} />;
 }
