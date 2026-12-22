@@ -271,6 +271,7 @@ export function SettingsPanel() {
   const checkUpdate = useApp((s) => s.checkUpdate);
   const setUpdateModalOpen = useApp((s) => s.setUpdateModalOpen);
   const openUpdateUrl = useApp((s) => s.openUpdateUrl);
+  const startUpdateInstall = useApp((s) => s.startUpdateInstall);
   const [whitelist, setWhitelist] = useState(settings.commandWhitelist.join("\n"));
   const [showAudits, setShowAudits] = useState(false);
 
@@ -482,6 +483,17 @@ export function SettingsPanel() {
             <TriangleAlert size={12} className="mt-[1px] flex-shrink-0 text-[#fcd34d]" />
             <span>上次检查失败：{updateError}</span>
           </div>
+        )}
+        {updateInfo?.hasUpdate && (
+          <button
+            type="button"
+            className="btn btn-primary btn-sm mt-2 w-full"
+            onClick={() => void startUpdateInstall()}
+            title="自动下载安装包并在后台静默安装，完成后自动重启应用"
+          >
+            <Download size={13} />
+            立即更新到 v{updateInfo.latestVersion}（自动下载 · 静默安装 · 自动重启）
+          </button>
         )}
         <div className="mt-2 grid grid-cols-2 gap-2">
           <button

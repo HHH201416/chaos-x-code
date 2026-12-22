@@ -21,13 +21,13 @@ chaos-x-code
 首次运行 `gui` 会依次执行：
 
 1. 检查平台与架构（仅支持 Windows x64；其他平台可改用 `agent` 模式）；
-2. 检查本地缓存 `%LOCALAPPDATA%\ChaosXCode\bin\v0.1.2\chaos-x-code.exe`；
+2. 检查本地缓存 `%LOCALAPPDATA%\ChaosXCode\bin\v0.1.3\chaos-x-code.exe`；
 3. 缓存未命中时从 `release.json` 配置的下载源获取 `ChaosXCode-windows-x64.zip`；
 4. 对下载文件计算 SHA-256，与发布清单不一致立即中止并删除临时文件；
 5. 解压到 `%LOCALAPPDATA%\ChaosXCode\bin\v<版本>\`，写入 `install.json` 安装记录；
 6. 以分离进程启动 `chaos-x-code.exe`。
 
-> 桌面端自 v0.1.2 起内置默认 API（编译期注入 Rust 后端），安装/解压后无需填写任何 Key 即可对话与调用工具；仍可在桌面端「设置 → 密钥与 Provider」填写自己的 Key 覆盖。本 CLI 的 `agent` 模式是独立的 Node 无头实现，仍需按下文方式配置密钥（不读取桌面端 exe 内嵌凭据）。
+> 桌面端自 v0.1.3 起内置默认 API（编译期注入 Rust 后端），安装/解压后无需填写任何 Key 即可对话与调用工具；仍可在桌面端「设置 → 密钥与 Provider」填写自己的 Key 覆盖。本 CLI 的 `agent` 模式是独立的 Node 无头实现，仍需按下文方式配置密钥（不读取桌面端 exe 内嵌凭据）。
 
 ## 命令
 
@@ -98,7 +98,7 @@ chaos-x-code agent
 
 ```json
 {
-  "version": "0.1.2",
+  "version": "0.1.3",
   "zipName": "ChaosXCode-windows-x64.zip",
   "zipSize": 0,
   "zipSha256": "",

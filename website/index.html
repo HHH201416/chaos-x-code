@@ -9,10 +9,10 @@
   <link rel="icon" href="favicon.ico" sizes="any" />
   <link rel="icon" type="image/png" href="assets/logo.png" />
   <link rel="apple-touch-icon" href="assets/icon-1024.png" />
-  <meta property="og:title" content="Chaos X Code v0.1.2" />
+  <meta property="og:title" content="Chaos X Code v0.1.3" />
   <meta property="og:description" content="Windows 桌面 AI 编程工作台与本地编码 Agent：Diff 审批、终端审批、检查点回滚、Rust 后端密钥托管。" />
   <meta property="og:image" content="assets/icon-1024.png" />
-  <link rel="stylesheet" href="styles.css?v=0.1.2" />
+  <link rel="stylesheet" href="styles.css?v=0.1.3" />
 </head>
 <body>
 
@@ -21,7 +21,7 @@
     <a class="brand" href="#top">
       <img src="assets/logo.svg" alt="Chaos X Code logo" />
       <span>Chaos X Code</span>
-      <span class="ver" data-release="version">v0.1.2</span>
+      <span class="ver" data-release="version">v0.1.3</span>
     </a>
     <nav class="nav-links" aria-label="主导航">
       <a href="#features">能力</a>
@@ -39,7 +39,7 @@
     <!-- Hero -->
     <section class="hero" aria-labelledby="hero-title">
       <div>
-        <span class="eyebrow"><span class="dot"></span> v0.1.2 正式发布 · Windows x64 · 本地优先</span>
+        <span class="eyebrow"><span class="dot"></span> v0.1.3 正式发布 · Windows x64 · 本地优先</span>
         <h1 id="hero-title">把 AI 编程装进<br />你的 Windows 桌面</h1>
         <p class="lede">
           Chaos X Code 是一个<strong>桌面 AI 编程工作台 + 本地编码 Agent</strong>：选择工作区、下达指令，模型通过工具读取代码、提出修改；
@@ -69,7 +69,7 @@
         <div class="window-bar">
           <img src="assets/logo.svg" alt="" />
           <span class="title">Chaos X Code</span>
-          <span class="tag">v0.1.2 · 审批模式</span>
+          <span class="tag">v0.1.3 · 审批模式</span>
         </div>
         <div class="window-body">
           <div class="mock-col">
@@ -184,13 +184,13 @@
     <section id="download">
       <div class="section-head">
         <div class="kicker">Download</div>
-        <h2>下载 Chaos X Code <span class="mono" data-release="version" style="color:var(--accent-bright)">v0.1.2</span></h2>
+        <h2>下载 Chaos X Code <span class="mono" data-release="version" style="color:var(--accent-bright)">v0.1.3</span></h2>
         <p>Windows x64（Windows 10 1809+ / Windows 11）。安装包与绿色版二选一；开发者也可以通过 npm 一行命令获取。</p>
       </div>
       <div class="dl-grid">
         <div class="dl-card featured">
           <span class="badge">推荐 · 中文深色安装向导</span>
-          <h3>安装包 <span class="mono" style="font-size:12.5px;color:var(--text-sub)" data-release="setupName">ChaosXCode_Setup_v0.1.2.exe</span></h3>
+          <h3>安装包 <span class="mono" style="font-size:12.5px;color:var(--text-sub)" data-release="setupName">ChaosXCode_Setup_v0.1.3.exe</span></h3>
           <p class="sub">向导式安装，可选“完成后启动 Chaos X Code”与“打开 .chaos 配置目录”；支持静默安装 <code>/S</code>；卸载时可选保留 <code>.chaos</code> 数据。</p>
           <div class="size" data-release="setupSize">—</div>
           <a class="btn btn-primary" href="#" data-dl="setup">
@@ -337,6 +337,18 @@ chaos-x-code</pre>
       </div>
       <div>
         <div class="log-item">
+          <div class="v">v0.1.3<small>自动更新</small></div>
+          <div>
+            <h4>一键自动更新与参数传递修复</h4>
+            <ul>
+              <li><b>修复大量操作报错</b>：修正前端 IPC 参数被重复包装为 <code>{ args }</code> 的问题，工作区打开、文件树、Provider 对话、工具审批、终端与设置等带参数命令全部恢复。</li>
+              <li><b>一键自动更新</b>：发现新版本后点击「立即更新」，Rust 后端自动下载安装包到本地并校验 SHA-256。</li>
+              <li><b>静默安装 · 全程不显示安装包</b>：应用内先显示更新进度，随后屏幕中央显示「Chaos X Code 正在安装更新，请稍后 · 新版本 vX」，后台以 <code>/S</code> 静默安装，完成后自动重启新版本。</li>
+              <li>继续保留内置默认 API、自定义 Provider 配置覆盖与 GitHub Releases 检查更新。</li>
+            </ul>
+          </div>
+        </div>
+        <div class="log-item">
           <div class="v">v0.1.2<small>内置 API</small></div>
           <div>
             <h4>开箱即用：内置默认 API，配置入口完整保留</h4>
@@ -380,7 +392,7 @@ chaos-x-code</pre>
             <ul>
               <li>更多本地桥接协议与工具（测试运行器、LSP 诊断）。</li>
               <li>主题包与可自定义快捷键。</li>
-              <li>自动更新通道（需代码签名证书）。</li>
+              <li>代码签名与自动更新差分下载。</li>
             </ul>
           </div>
         </div>
@@ -408,6 +420,6 @@ chaos-x-code</pre>
 </footer>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<script src="download.js?v=0.1.2"></script>
+<script src="download.js?v=0.1.3"></script>
 </body>
 </html>

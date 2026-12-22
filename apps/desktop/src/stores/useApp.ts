@@ -24,6 +24,7 @@ import type {
   Toast,
   ToolCallRecord,
   UpdateInfo,
+  UpdateProgress,
   VaultStatus,
   WorkbenchTab,
   WorkspaceInfo,
@@ -118,6 +119,12 @@ interface AppState {
   updateChecking: boolean;
   updateError: string | null;
   updateModalOpen: boolean;
+  updateInstalling: boolean;
+  updateStage: "idle" | "checking" | "downloading" | "verifying" | "installing" | "error";
+  updateDownloaded: number;
+  updateTotal: number;
+  updatePercent: number;
+  updateInstallVersion: string;
 
   init: () => Promise<void>;
   setDraft: (v: string) => void;
@@ -172,10 +179,12 @@ interface AppState {
   checkUpdate: (opts?: { silent?: boolean }) => Promise<UpdateInfo | null>;
   setUpdateModalOpen: (open: boolean) => void;
   openUpdateUrl: (url: string) => Promise<void>;
+  startUpdateInstall: () => Promise<void>;
 }
 
 // Module-level coordination (not rendered)
 const runs = new Map<string, RunCtx>(); // requestId -> ctx
+let updateProgressBound = false;
 const threadRun = new Map<string, RunCtx>(); // threadId -> ctx (active)
 const approvalWaiters = new Map<string, { threadId: string; resolve: (r: { decision: Approval["status"]; modifiedArgs?: Record<string, unknown> }) => void }>();
 
@@ -635,7 +644,7 @@ export const useApp = create<AppState>((set, get) => {
   return {
     ready: false,
     previewMode: !api.isDesktop,
-    appVersion: "0.1.2",
+    appVersion: "0.1.3",
     chaosPaths: null,
 
     providers: [],
@@ -682,6 +691,12 @@ export const useApp = create<AppState>((set, get) => {
     updateChecking: false,
     updateError: null,
     updateModalOpen: false,
+    updateInstalling: false,
+    updateStage: "idle",
+    updateDownloaded: 0,
+    updateTotal: 0,
+    updatePercent: 0,
+    updateInstallVersion: "",
 
     setDraft: (v) => set({ draft: v }),
     clearDiffView: () => set({ activeDiff: null, gitDiffText: null }),
@@ -724,7 +739,7 @@ export const useApp = create<AppState>((set, get) => {
           }
         }
         const model = prov ? (prov.models.some((m) => m.id === settings.defaultModel) ? settings.defaultModel : prov.defaultModel || prov.models[0]?.id || "") : "";
-        const info = await api.appInfo().catch(() => ({ version: "0.1.2", platform: "windows-x64", chaosRoot: paths.root }));
+        const info = await api.appInfo().catch(() => ({ version: "0.1.3", platform: "windows-x64", chaosRoot: paths.root }));
 
         set({
           chaosPaths: paths,
@@ -738,7 +753,7 @@ export const useApp = create<AppState>((set, get) => {
           tasks,
           checkpoints,
           approvals: approvals.filter((a) => a.status === "pending" || a.status === "approved"),
-          appVersion: info.version || "0.1.2",
+          appVersion: info.version || "0.1.3",
           ready: true,
         });
 
@@ -1358,6 +1373,51 @@ export const useApp = create<AppState>((set, get) => {
         await api.updateOpen(url);
       } catch (e) {
         get().toast("error", "无法打开链接", errMsg(e));
+      }
+    },
+    startUpdateInstall: async () => {
+      const s = get();
+      if (s.updateInstalling) return;
+      const version = s.updateInfo?.latestVersion || "";
+      if (!version) {
+        get().toast("error", "无法开始更新", "请先检查更新并获取最新版本信息");
+        return;
+      }
+      set({
+        updateInstalling: true,
+        updateStage: "checking",
+        updateDownloaded: 0,
+        updateTotal: 0,
+        updatePercent: 0,
+        updateInstallVersion: version,
+        updateError: null,
+        updateModalOpen: false,
+      });
+      if (!updateProgressBound) {
+        updateProgressBound = true;
+        api.onUpdateProgress((p: UpdateProgress) => {
+          const cur = get();
+          if (!cur.updateInstalling) return;
+          if (p.stage === "error") {
+            set({ updateError: p.message || "自动更新失败", updateStage: "error" });
+            return;
+          }
+          set({
+            updateStage: p.stage,
+            updateDownloaded: p.downloaded,
+            updateTotal: p.total,
+            updatePercent: p.percent,
+            updateInstallVersion: p.version || cur.updateInstallVersion,
+          });
+        });
+      }
+      try {
+        await api.updateInstall();
+        set({ updateStage: "installing" });
+      } catch (e) {
+        const message = errMsg(e);
+        set({ updateInstalling: false, updateStage: "idle", updateError: message });
+        get().toast("error", "自动更新失败", message);
       }
     },
   };

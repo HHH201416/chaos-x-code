@@ -325,6 +325,15 @@ export interface UpdateAsset {
   downloadUrl: string;
 }
 
+export interface UpdateProgress {
+  stage: "checking" | "downloading" | "verifying" | "installing" | "error";
+  version: string;
+  downloaded: number;
+  total: number;
+  percent: number;
+  message: string;
+}
+
 export interface UpdateInfo {
   currentVersion: string;
   latestVersion: string;

@@ -616,17 +616,17 @@ export const mockApi = {
     return 0;
   },
   async appInfo(): Promise<{ version: string; platform: string; chaosRoot: string }> {
-    return { version: "0.1.2", platform: "windows-x64", chaosRoot: "C:\\Users\\Andy\\.chaos" };
+    return { version: "0.1.3", platform: "windows-x64", chaosRoot: "C:\\Users\\Andy\\.chaos" };
   },
   async updateCheck(): Promise<UpdateInfo> {
     return {
-      currentVersion: "0.1.2",
-      latestVersion: "0.1.2",
+      currentVersion: "0.1.3",
+      latestVersion: "0.1.3",
       hasUpdate: false,
-      releaseName: "Chaos X Code v0.1.2",
-      releaseTag: "v0.1.2",
+      releaseName: "Chaos X Code v0.1.3",
+      releaseTag: "v0.1.3",
       releaseNotes: "（预览模式）更新检查通过 Rust 后端请求 GitHub Releases API。",
-      releaseUrl: "https://github.com/HHH201416/chaos-x-code/releases/tag/v0.1.2",
+      releaseUrl: "https://github.com/HHH201416/chaos-x-code/releases/tag/v0.1.3",
       publishedAt: new Date().toISOString(),
       assets: [],
       checkedAt: new Date().toISOString(),
@@ -634,6 +634,9 @@ export const mockApi = {
     };
   },
   async updateOpen(_url: string): Promise<void> {
+    /* preview mode: no-op */
+  },
+  async updateInstall(): Promise<void> {
     /* preview mode: no-op */
   },
   onProviderEvent(_handler: (evt: { type: string; payload: unknown }) => void) {

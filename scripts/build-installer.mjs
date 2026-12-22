@@ -25,7 +25,7 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
-const VERSION = "0.1.2";
+const VERSION = "0.1.3";
 const APP_EXE_NAME = "chaos-x-code.exe";
 const SETUP_NAME = `ChaosXCode_Setup_v${VERSION}.exe`;
 

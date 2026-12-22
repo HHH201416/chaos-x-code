@@ -7,6 +7,7 @@ import { WorkbenchPanel } from "./components/WorkbenchPanel";
 import { StatusBar } from "./components/StatusBar";
 import { SettingsModal } from "./components/SettingsModal";
 import { UpdateModal } from "./components/UpdateModal";
+import { UpdateOverlay } from "./components/UpdateOverlay";
 import { Toasts } from "./components/Toasts";
 import { LogoMark } from "./components/Logo";
 
@@ -55,6 +56,7 @@ export default function App() {
       <StatusBar />
       <SettingsModal />
       <UpdateModal />
+      <UpdateOverlay />
       <Toasts />
     </div>
   );

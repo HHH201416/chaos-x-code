@@ -16,6 +16,7 @@ export function UpdateModal() {
   const appVersion = useApp((s) => s.appVersion);
   const checkUpdate = useApp((s) => s.checkUpdate);
   const openUpdateUrl = useApp((s) => s.openUpdateUrl);
+  const startUpdateInstall = useApp((s) => s.startUpdateInstall);
 
   useEffect(() => {
     if (!open) return;
@@ -156,6 +157,11 @@ export function UpdateModal() {
                     ))}
                   </div>
                 )}
+                {info.hasUpdate && (
+                  <div className="mt-2.5 rounded-[9px] border border-[rgba(96,165,250,0.22)] bg-[rgba(59,130,246,0.08)] px-2.5 py-2 text-[10.5px] leading-relaxed text-[var(--text-sub)]">
+                    点击「立即更新」会自动下载安装包、校验 SHA-256 并在后台静默安装：全程不显示安装向导，安装时屏幕中央显示更新进度，完成后自动重启应用。
+                  </div>
+                )}
               </div>
             </>
           )}
@@ -171,10 +177,26 @@ export function UpdateModal() {
               {checking ? "检查中…" : "重新检查"}
             </button>
             {info?.hasUpdate ? (
-              <button type="button" className="btn btn-primary btn-sm" onClick={() => void openUpdateUrl(releaseUrl)} title="在默认浏览器中打开 GitHub Release 下载页">
-                <ExternalLink size={13} />
-                前往 GitHub 下载
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm !px-2.5"
+                  onClick={() => void openUpdateUrl(releaseUrl)}
+                  title="在默认浏览器中打开 GitHub Release 页面"
+                >
+                  <ExternalLink size={13} />
+                  GitHub
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => void startUpdateInstall()}
+                  title="自动下载安装包并在后台静默安装，完成后自动重启应用"
+                >
+                  <Download size={13} />
+                  立即更新 v{info.latestVersion}
+                </button>
+              </>
             ) : (
               <button type="button" className="btn btn-sm" onClick={() => void openUpdateUrl(info ? releaseUrl : repoUrl)}>
                 <ExternalLink size={13} />

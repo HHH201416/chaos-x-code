@@ -6,7 +6,7 @@ export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
-export async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+export async function call<T>(cmd: string, args?: object): Promise<T> {
   return invoke<T>(cmd, args ? { args } : undefined);
 }
 

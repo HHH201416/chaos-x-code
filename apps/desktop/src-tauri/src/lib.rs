@@ -84,6 +84,7 @@ pub fn run() {
             // updates (GitHub Releases)
             commands::update::update_check,
             commands::update::update_open,
+            commands::update::update_install,
         ])
         .run(tauri::generate_context!())
         .expect("Chaos X Code 运行时错误");
