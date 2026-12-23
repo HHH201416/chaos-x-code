@@ -24,10 +24,22 @@ pub fn settings_set(state: State<AppState>, args: SettingsSetArgs) -> Result<App
         other => return Err(format!("无效的对话模式：{}", other)),
     };
     // Mode determines the effective approval policy:
-    // Ask / Plan are strictly read-only; Build / Goal require approval for writes & commands.
+    // Ask / Plan are strictly read-only; Build / Goal require approval for writes
+    // & commands unless the user explicitly enables "完全权限" (full access).
+    // Even in full access, the kernel file protection, workspace sandbox and
+    // mod self-modification boundaries cannot be disabled.
     s.approval_mode = match s.chat_mode.as_str() {
-        "ask" | "plan" => "read-only".to_string(),
-        _ => "approval".to_string(),
+        "ask" | "plan" => {
+            s.full_access = false;
+            "read-only".to_string()
+        }
+        _ => {
+            if s.full_access {
+                "full".to_string()
+            } else {
+                "approval".to_string()
+            }
+        }
     };
     s.workspace_restriction = true; // sandbox is always enforced
     let mut wl: Vec<String> = Vec::new();
@@ -57,14 +69,16 @@ pub fn settings_set(state: State<AppState>, args: SettingsSetArgs) -> Result<App
             "settings.update",
             None,
             Some(&format!(
-                "mode={}/{} default={}/{} whitelist={} workbuddyConsent={} networkHealthCheck={}",
+                "mode={}/{} default={}/{} whitelist={} workbuddyConsent={} networkHealthCheck={} fullAccess={} selfModifyAutoApply={}",
                 s.chat_mode,
                 s.approval_mode,
                 s.default_provider,
                 s.default_model,
                 s.command_whitelist.len(),
                 s.workbuddy_consent,
-                s.network_health_check
+                s.network_health_check,
+                s.full_access,
+                s.self_modify_auto_apply
             )),
             "ok",
         );

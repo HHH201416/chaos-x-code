@@ -19,7 +19,7 @@ RequestExecutionLevel user
 
 ; ---------- 可由构建脚本通过 /D 覆盖的路径与版本 ----------
 !ifndef APP_VERSION
-  !define APP_VERSION "0.1.4"
+  !define APP_VERSION "0.1.5"
 !endif
 !ifndef ROOT
   !define ROOT "${__FILEDIR__}\..\..\..\.."
@@ -72,7 +72,7 @@ SetCompressor /SOLID lzma
 CRCCheck on
 
 ; ---------- 版本信息资源 ----------
-VIProductVersion "0.1.4.0"
+VIProductVersion "0.1.5.0"
 VIAddVersionKey /LANG=2052 "ProductName" "${APP_NAME}"
 VIAddVersionKey /LANG=2052 "ProductVersion" "${APP_VERSION}"
 VIAddVersionKey /LANG=2052 "FileVersion" "${APP_VERSION}"
@@ -149,8 +149,26 @@ LangString DESC_SEC_STARTMENU ${LANG_SIMPCHINESE} "在开始菜单创建 “Chao
 ; ============================================================================
 ;  初始化
 ; ============================================================================
+; 应用内更新（Tauri updater 启动安装器时传入 /S /UPDATE /R [/ARGS ...]）
+Var IsUpdate
+Var UpdateRestart
+
 Function .onInit
   SetShellVarContext current
+  StrCpy $IsUpdate "0"
+  StrCpy $UpdateRestart "0"
+
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/UPDATE" $R1
+  ${IfNot} ${Errors}
+    StrCpy $IsUpdate "1"
+  ${EndIf}
+  ClearErrors
+  ${GetOptions} $R0 "/R" $R1
+  ${IfNot} ${Errors}
+    StrCpy $UpdateRestart "1"
+  ${EndIf}
 
   ${IfNot} ${AtLeastWin10}
     ${IfNot} ${Silent}
@@ -214,6 +232,13 @@ Section "Chaos X Code 主程序（必需）" SEC_MAIN
   SetOutPath "$INSTDIR"
   SetOverwrite on
 
+  ; 应用内更新：先结束仍在退出的旧进程，避免主程序文件被占用导致覆盖失败
+  ${If} $IsUpdate == "1"
+    nsExec::Exec `"$SYSDIR\taskkill.exe" /F /IM ${APP_EXE_NAME}`
+    Pop $0
+    Sleep 500
+  ${EndIf}
+
   File /oname=${APP_EXE_NAME} "${APP_EXE}"
   File /oname=WebView2Loader.dll "${WEBVIEW2_DLL}"
   File /oname=LICENSE.txt "${LICENSE_FILE}"
@@ -253,6 +278,17 @@ Section "创建开始菜单快捷方式" SEC_STARTMENU
   CreateDirectory "$SMPROGRAMS\Chaos X Code"
   CreateShortCut "$SMPROGRAMS\Chaos X Code\Chaos X Code.lnk" "$INSTDIR\${APP_EXE_NAME}" "" "$INSTDIR\icon.ico" 0 SW_SHOWNORMAL "" "Chaos X Code — 本地优先的 AI 编程工作台"
   CreateShortCut "$SMPROGRAMS\Chaos X Code\卸载 Chaos X Code.lnk" "$INSTDIR\uninstall.exe" "" "$INSTDIR\icon.ico" 0
+SectionEnd
+
+; 应用内更新收尾：静默更新（/S /UPDATE /R）在文件替换完成后自动重启新版本。
+; Tauri updater 启动安装器后主进程立即退出，因此这里直接拉起新安装的主程序。
+Section "-UpdateRelaunch"
+  ${If} $UpdateRestart == "1"
+    ${If} ${Silent}
+      Sleep 600
+      Exec '"$INSTDIR\${APP_EXE_NAME}"'
+    ${EndIf}
+  ${EndIf}
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN

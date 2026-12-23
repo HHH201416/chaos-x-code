@@ -394,6 +394,13 @@ pub struct AppSettings {
     pub last_workspace_id: Option<String>,
     pub workbuddy_consent: bool,
     pub network_health_check: bool,
+    /// "完全权限"：Build / Goal 模式下工具写入与命令直接执行，不再弹出审批。
+    /// 不可绕过内核文件保护、工作区沙箱与 Mod 自修改边界。
+    #[serde(default)]
+    pub full_access: bool,
+    /// Mod 自修改在用户确认后自动应用（默认仍需确认）；内核保护永远不可关闭。
+    #[serde(default)]
+    pub self_modify_auto_apply: bool,
 }
 
 pub fn default_chat_mode() -> String {
@@ -420,6 +427,8 @@ impl Default for AppSettings {
             last_workspace_id: None,
             workbuddy_consent: false,
             network_health_check: true,
+            full_access: false,
+            self_modify_auto_apply: false,
         }
     }
 }
@@ -755,4 +764,199 @@ pub struct SyncResult {
     pub ok: bool,
     pub message: String,
     pub state: SyncState,
+}
+
+// ---------------------------------------------------------------------------
+// v0.1.5: plan tracking (Codex-style update_plan), Mods runtime & kernel lock
+// ---------------------------------------------------------------------------
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanStep {
+    pub step: String,
+    pub status: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanGetArgs {
+    pub thread_id: String,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ModInfo {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub version: String,
+    pub dir: String,
+    pub entry: String,
+    pub code: String,
+    pub enabled: bool,
+    pub installed_at: String,
+    pub updated_at: String,
+    pub hash: String,
+    pub signature: String,
+    pub source: String,
+    pub error: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ModValidationIssue {
+    pub severity: String,
+    pub rule: String,
+    pub message: String,
+    pub line: Option<u32>,
+    pub column: Option<u32>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ModValidation {
+    pub ok: bool,
+    pub issues: Vec<ModValidationIssue>,
+    pub events: Vec<String>,
+    pub exports_register: bool,
+    pub hash: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModValidateArgs {
+    pub code: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModSaveArgs {
+    pub id: String,
+    pub description: Option<String>,
+    pub code: String,
+    pub enabled: Option<bool>,
+    pub source: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModIdArgs {
+    pub id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModSetEnabledArgs {
+    pub id: String,
+    pub enabled: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModRecordFailureArgs {
+    pub origin: Option<String>,
+    pub stage: Option<String>,
+    pub error: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ModCircuitState {
+    pub consecutive_failures: u32,
+    pub frozen: bool,
+    pub frozen_at: Option<String>,
+    pub last_error: Option<String>,
+    pub threshold: u32,
+}
+
+impl Default for ModCircuitState {
+    fn default() -> Self {
+        Self {
+            consecutive_failures: 0,
+            frozen: false,
+            frozen_at: None,
+            last_error: None,
+            threshold: 3,
+        }
+    }
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ModList {
+    pub mods: Vec<ModInfo>,
+    pub mods_root: String,
+    pub circuit: ModCircuitState,
+    pub git_available: bool,
+    pub signature: String,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ModHistoryEntry {
+    pub hash: String,
+    pub short: String,
+    pub at: String,
+    pub subject: String,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ModHistoryResult {
+    pub entries: Vec<ModHistoryEntry>,
+    pub can_undo: bool,
+    pub git_available: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModRollbackArgs {
+    pub commit: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ModLogEntry {
+    pub at: String,
+    pub level: String,
+    pub mod_id: Option<String>,
+    pub event: String,
+    pub message: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModLogsArgs {
+    pub limit: Option<u32>,
+    pub id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModLogArgs {
+    pub level: Option<String>,
+    pub mod_id: Option<String>,
+    pub event: String,
+    pub message: String,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct KernelTamper {
+    pub path: String,
+    pub expected: String,
+    pub actual: String,
+    pub reason: String,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct KernelStatus {
+    pub ok: bool,
+    pub checked: u32,
+    pub tampered: Vec<KernelTamper>,
+    pub manifest_present: bool,
+    pub app_root: Option<String>,
+    pub checked_at: String,
+    pub detail: String,
 }

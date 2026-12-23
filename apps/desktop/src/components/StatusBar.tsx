@@ -1,5 +1,7 @@
-import { Activity, Cloud, CloudOff, Cpu, GitBranch, Loader2, RefreshCw, Wifi, WifiOff, Zap } from "lucide-react";
+import { Activity, Cloud, CloudOff, Cpu, GitBranch, Loader2, Puzzle, RefreshCw, ShieldAlert, Wifi, WifiOff, Zap } from "lucide-react";
 import { useApp } from "../stores/useApp";
+import { useMods } from "../stores/useMods";
+import { ModSlot } from "./ModSlot";
 import { formatNumber } from "../services/format";
 
 export function StatusBar() {
@@ -24,8 +26,16 @@ export function StatusBar() {
   const setAccountModalOpen = useApp((s) => s.setAccountModalOpen);
   const updateInfo = useApp((s) => s.updateInfo);
   const updateChecking = useApp((s) => s.updateChecking);
+  const updateInstalling = useApp((s) => s.updateInstalling);
+  const updateStage = useApp((s) => s.updateStage);
+  const updatePercent = useApp((s) => s.updatePercent);
+  const updateError = useApp((s) => s.updateError);
   const checkUpdate = useApp((s) => s.checkUpdate);
   const setUpdateModalOpen = useApp((s) => s.setUpdateModalOpen);
+  const openWorkbenchTab = useApp((s) => s.openWorkbenchTab);
+  const mods = useMods((s) => s.mods);
+  const loadedModIds = useMods((s) => s.loadedIds);
+  const circuit = useMods((s) => s.circuit);
 
   const provider = providers.find((p) => p.id === selectedProviderId);
   const running = !!(activeThreadId && runningThreads[activeThreadId]);
@@ -64,6 +74,36 @@ export function StatusBar() {
 
   const loggedIn = !!account?.loggedIn;
   const syncText = syncBusy ? "同步中…" : !loggedIn ? "未登录" : syncState?.status === "synced" ? `已同步${syncState.revision ? ` r${syncState.revision}` : ""}` : "待同步";
+
+  // In-app updater stage label (check -> download -> verify -> install -> relaunch).
+  const updateStageLabel: Record<string, string> = {
+    checking: "检查中…",
+    downloading: `下载中 ${Math.round(updatePercent)}%`,
+    verifying: "校验中…",
+    downloaded: "待安装",
+    installing: "安装中…",
+    relaunching: "待重启…",
+  };
+  const updateBusy = updateChecking || updateInstalling;
+  let updateText = "";
+  if (updateInstalling) updateText = updateStageLabel[updateStage] || "更新中…";
+  else if (updateChecking) updateText = "检查中…";
+  else if (updateInfo?.hasUpdate) updateText = `发现新版本 v${updateInfo.latestVersion}`;
+  else if (updateError) updateText = "更新失败";
+  else if (updateInfo) updateText = "已是最新";
+  else updateText = "检查更新";
+  const updateTitle = updateInstalling
+    ? `正在后台更新：${updateText}`
+    : updateInfo?.hasUpdate
+      ? `发现新版本 v${updateInfo.latestVersion}，点击查看更新详情`
+      : updateError
+        ? `上次检查更新失败：${updateError}`
+        : updateInfo
+          ? "当前已是最新版本，点击重新检查"
+          : "点击检查更新（应用内下载、静默安装、自动重启）";
+
+  const enabledMods = mods.filter((m) => m.enabled).length;
+  const activeModLabel = loadedModIds.length > 0 ? `${loadedModIds.length} 个 Mod 活跃` : enabledMods > 0 ? `${enabledMods} 个 Mod 待加载` : "Mods";
 
   return (
     <footer
@@ -120,6 +160,7 @@ export function StatusBar() {
       </div>
 
       <div className="ml-auto flex flex-shrink-0 items-center gap-3">
+        <ModSlot slot="statusbar" className="hidden max-w-[260px] truncate text-[10.5px] text-[var(--text-sub)] xl:inline" />
         {/* Sync */}
         <button
           type="button"
@@ -135,24 +176,54 @@ export function StatusBar() {
           {syncBusy && <RefreshCw size={11} className="spin" />}
         </button>
 
+        {/* Mods & self-modify status */}
+        <button
+          type="button"
+          className="flex items-center gap-1.5 rounded-md px-1.5 py-0.5 transition-colors hover:bg-white/[0.06] hover:text-[var(--text-main)]"
+          title={
+            circuit.frozen
+              ? `自修改已熔断（连续 ${circuit.consecutiveFailures} 次失败），点击前往 设置 → Mods 重置`
+              : `运行时 Mods：${loadedModIds.join("、") || "无"}${circuit.consecutiveFailures > 0 ? ` · 自修改连续失败 ${circuit.consecutiveFailures}/${circuit.threshold}` : ""}`
+          }
+          onClick={() => openWorkbenchTab("settings")}
+        >
+          {circuit.frozen ? <ShieldAlert size={12.5} className="text-[#fca5a5]" /> : <Puzzle size={12.5} className={loadedModIds.length > 0 ? "text-[#86efac]" : "text-[var(--text-faint)]"} />}
+          <span className={circuit.frozen ? "text-[10.5px] text-[#fca5a5]" : "text-[10.5px]"}>
+            {circuit.frozen ? "自修改已熔断" : activeModLabel}
+          </span>
+        </button>
+
         {/* Update status */}
         <button
           type="button"
           className="flex items-center gap-1.5 rounded-md px-1.5 py-0.5 transition-colors hover:bg-white/[0.06] hover:text-[var(--text-main)]"
-          title={updateInfo?.hasUpdate ? `发现新版本 v${updateInfo.latestVersion}，点击查看` : "点击检查更新（GitHub Releases）"}
+          title={updateTitle}
           onClick={() => {
             setUpdateModalOpen(true);
             void checkUpdate({ silent: true });
           }}
         >
-          {updateChecking ? (
+          {updateBusy ? (
             <Loader2 size={12.5} className="spin" />
           ) : updateInfo?.hasUpdate ? (
             <span className="h-[6px] w-[6px] rounded-full bg-[#22c55e] shadow-[0_0_6px_rgba(34,197,94,0.9)]" />
+          ) : updateError ? (
+            <ShieldAlert size={12.5} className="text-[#fca5a5]" />
           ) : null}
           <span className="font-mono text-[10.5px] text-[var(--text-faint)]">v{appVersion}</span>
-          {updateInfo?.hasUpdate && <span className="text-[10.5px] text-[#86efac]">可更新 v{updateInfo.latestVersion}</span>}
-          {!updateInfo && !updateChecking && <span className="hidden lg:inline">检查更新</span>}
+          <span
+            className={`text-[10.5px] ${
+              updateInstalling
+                ? "text-[#93c5fd]"
+                : updateInfo?.hasUpdate
+                  ? "text-[#86efac]"
+                  : updateError
+                    ? "text-[#fca5a5]"
+                    : "text-[var(--text-faint)]"
+            }`}
+          >
+            {updateText}
+          </span>
         </button>
 
         {previewMode ? (

@@ -1,6 +1,9 @@
 import { create } from "zustand";
 import { api } from "../services/api";
 import { buildSystemPrompt, MUTATING_TOOLS, toolsForMode } from "../services/tools";
+import { gatePermission } from "../kernel/approvalGate";
+import { modRuntime } from "../kernel/runtime";
+import { testModInSandbox } from "../kernel/sandbox";
 import type {
   AccountInfo,
   AppSettings,
@@ -165,7 +168,7 @@ interface AppState {
   updateError: string | null;
   updateModalOpen: boolean;
   updateInstalling: boolean;
-  updateStage: "idle" | "checking" | "downloading" | "verifying" | "installing" | "error";
+  updateStage: "idle" | "checking" | "downloading" | "verifying" | "downloaded" | "installing" | "relaunching" | "error";
   updateDownloaded: number;
   updateTotal: number;
   updatePercent: number;
@@ -284,6 +287,8 @@ export const useApp = create<AppState>((set, get) => {
     lastWorkspaceId: null,
     workbuddyConsent: false,
     networkHealthCheck: true,
+    fullAccess: false,
+    selfModifyAutoApply: false,
   };
 
   const upsertApproval = (approval: Approval) => {
@@ -454,10 +459,30 @@ export const useApp = create<AppState>((set, get) => {
     } catch (e) {
       result = { ok: false, output: "", error: errMsg(e), checkpointId: null, approvalId: args.approvalId ?? null };
     }
+    // tool.after hooks: mods may clean / enrich the tool output.
+    let finalOk = result.ok;
+    let finalOutput = result.output;
+    let finalError = result.error;
+    try {
+      const after = await modRuntime.runEvent<Record<string, unknown>>("tool.after", {
+        name: args.name,
+        args: args.toolArgs,
+        ok: result.ok,
+        output: result.output,
+        error: result.error ?? undefined,
+      });
+      if (after && typeof after === "object") {
+        if (typeof after.ok === "boolean") finalOk = after.ok;
+        if (typeof after.output === "string") finalOutput = after.output;
+        if (typeof after.error === "string") finalError = after.error;
+      }
+    } catch {
+      /* Mod hook failures never break the underlying tool result */
+    }
     setRecord(args.toolCallId, {
-      status: result.ok ? "ok" : "error",
-      result: result.ok ? result.output : null,
-      error: result.ok ? null : result.error || "执行失败",
+      status: finalOk ? "ok" : "error",
+      result: finalOk ? finalOutput : null,
+      error: finalOk ? null : finalError || "执行失败",
       checkpointId: result.checkpointId,
       finishedAt: now(),
     });
@@ -465,12 +490,29 @@ export const useApp = create<AppState>((set, get) => {
       await get().refreshCheckpoints();
       set((s) => (s.activeDiff ? { activeDiff: { ...s.activeDiff, checkpointId: result.checkpointId || undefined } } : {}));
     }
-    if (args.name === "write_file" || args.name === "apply_patch" || args.name === "run_command" || args.name === "rollback") {
+    if (
+      args.name === "write_file" ||
+      args.name === "apply_patch" ||
+      args.name === "edit_file" ||
+      args.name === "multi_edit" ||
+      args.name === "delete_file" ||
+      args.name === "run_command" ||
+      args.name === "shell" ||
+      args.name === "rollback"
+    ) {
       void get().refreshGit();
       void get().refreshAudits();
     }
-    const text = result.ok ? result.output || "(无输出)" : `错误：${result.error || "执行失败"}`;
-    return { output: text, ok: result.ok };
+    if (args.name === "write_mod" && finalOk) {
+      try {
+        const mods = await import("./useMods");
+        await mods.useMods.getState().refreshAndReload();
+      } catch {
+        /* mods store is best-effort */
+      }
+    }
+    const text = finalOk ? finalOutput || "(无输出)" : `错误：${finalError || "执行失败"}`;
+    return { output: text, ok: finalOk };
   };
 
   const handleToolCalls = async (ctx: RunCtx, toolCalls: ThreadToolCall[]) => {
@@ -478,7 +520,7 @@ export const useApp = create<AppState>((set, get) => {
     const threadId = ctx.threadId;
     for (const tc of toolCalls) {
       if (ctx.cancelled) break;
-      const name = tc.function.name;
+      let name = tc.function.name;
       let toolArgs: Record<string, unknown> = {};
       try {
         toolArgs = tc.function.arguments ? JSON.parse(tc.function.arguments) : {};
@@ -489,6 +531,26 @@ export const useApp = create<AppState>((set, get) => {
         continue;
       }
       setRecord(tc.id, { threadId, name, arguments: toolArgs, status: "pending", createdAt: now() });
+
+      // tool.before hooks: intercept / rewrite the call before preview & execution.
+      try {
+        const before = await modRuntime.runEvent<Record<string, unknown>>("tool.before", { name, args: toolArgs });
+        if (before && typeof before === "object") {
+          if (before.blocked === true) {
+            const reason = typeof before.reason === "string" && before.reason.trim() ? before.reason : "Mod 阻止了该工具调用";
+            setRecord(tc.id, { status: "rejected", error: `Mod 拦截：${reason}`, finishedAt: now() });
+            await appendMessage({ threadId, role: "tool", content: `操作被 Mod 拦截：${reason}`, toolCallId: tc.id });
+            continue;
+          }
+          if (typeof before.name === "string" && before.name.trim()) name = before.name.trim();
+          if (before.args && typeof before.args === "object" && !Array.isArray(before.args)) {
+            toolArgs = before.args as Record<string, unknown>;
+          }
+        }
+      } catch {
+        /* fail-open: hook failures are logged by the runtime */
+      }
+      setRecord(tc.id, { name, arguments: toolArgs });
 
       const mutating = MUTATING_TOOLS.has(name);
       if (!mutating) {
@@ -511,22 +573,51 @@ export const useApp = create<AppState>((set, get) => {
         continue;
       }
 
+      // Self-modification preflight: static scan + sandbox dry run before the user is asked.
+      if (name === "write_mod") {
+        const modId = String(toolArgs.id || toolArgs.modId || toolArgs.name || "").trim() || "mod";
+        const code = String(toolArgs.code || toolArgs.source || "");
+        try {
+          const validation = await api.modValidate(code);
+          if (!validation.ok) {
+            const msg =
+              validation.issues
+                .filter((i) => i.severity === "error")
+                .map((i) => i.message)
+                .join("；") || "代码未通过静态校验";
+            throw new Error(`静态校验未通过：${msg}`);
+          }
+          const dry = await testModInSandbox(code, modId);
+          if (!dry.ok) throw new Error(`沙箱试运行失败：${dry.error || "未知错误"}`);
+        } catch (e) {
+          const message = errMsg(e);
+          await api.modRecordFailure({ origin: "agent", stage: "preflight", error: message }).catch(() => undefined);
+          setRecord(tc.id, { status: "error", error: message, finishedAt: now() });
+          await appendMessage({ threadId, role: "tool", content: `Mod 自修改预检失败：${message}。请修正代码后重试。`, toolCallId: tc.id });
+          continue;
+        }
+      }
+
       // Preview + approval record (backend decides auto-approval by mode / whitelist)
       setRecord(tc.id, { status: "awaiting_approval" });
       let preview;
       try {
         preview = await api.toolPreview({ toolCallId: tc.id, threadId, name, args: toolArgs });
       } catch (e) {
-        setRecord(tc.id, { status: "error", error: errMsg(e), finishedAt: now() });
-        await appendMessage({ threadId, role: "tool", content: `审批创建失败：${errMsg(e)}`, toolCallId: tc.id });
+        const message = errMsg(e);
+        if (name === "write_mod") {
+          await api.modRecordFailure({ origin: "agent", stage: "preview", error: message }).catch(() => undefined);
+        }
+        setRecord(tc.id, { status: "error", error: message, finishedAt: now() });
+        await appendMessage({ threadId, role: "tool", content: `审批创建失败：${message}`, toolCallId: tc.id });
         continue;
       }
-      const approval = preview.approval;
+      let approval = preview.approval;
       upsertApproval(approval);
       let effectiveArgs = preview.effectiveArgs;
       let approvalId: string | undefined = approval.id;
 
-      if (approval.kind !== "run_command" && approval.beforeContent !== null && approval.afterContent !== null) {
+      if (name !== "write_mod" && approval.kind !== "run_command" && approval.beforeContent !== null && approval.afterContent !== null) {
         set({
           activeDiff: {
             key: approval.id,
@@ -541,6 +632,41 @@ export const useApp = create<AppState>((set, get) => {
           },
           activeTab: "diff",
         });
+      }
+
+      // permission.request hooks: mods may approve or deny a pending request.
+      let gateReason = "";
+      if (approval.status === "pending" && modRuntime.isActive()) {
+        const gate = await gatePermission({
+          kind: approval.kind,
+          title: approval.title,
+          detail: approval.detail,
+          path: approval.path,
+          command: approval.command,
+        });
+        gateReason = gate.reason || "";
+        if (gate.decision !== "ask") {
+          try {
+            const decided = await api.approvalDecide({
+              approvalId: approval.id,
+              decision: gate.decision === "approve" ? "approved" : "rejected",
+            });
+            approval = decided;
+            upsertApproval(decided);
+          } catch (e) {
+            void e;
+          }
+        }
+      }
+      if (approval.status === "rejected") {
+        setRecord(tc.id, { status: "rejected", error: "Mod 拒绝了该操作", finishedAt: now() });
+        await appendMessage({
+          threadId,
+          role: "tool",
+          content: `操作被 Mod 拒绝（permission.request）：${gateReason || approval.title}`,
+          toolCallId: tc.id,
+        });
+        continue;
       }
 
       if (approval.status === "pending") {
@@ -589,6 +715,24 @@ export const useApp = create<AppState>((set, get) => {
     for (let iter = 0; ; iter++) {
       const cur = get();
       const messages = buildProviderMessages(threadId);
+      // prompt.before hooks: rewrite the latest user prompt before sending.
+      try {
+        for (let i = messages.length - 1; i >= 0; i--) {
+          const m = messages[i] as { role?: string; content?: unknown };
+          if (m.role === "user" && typeof m.content === "string") {
+            const rewritten = await modRuntime.runEvent<Record<string, unknown>>("prompt.before", {
+              text: m.content,
+              threadId,
+            });
+            if (rewritten && typeof rewritten.text === "string" && rewritten.text.length > 0) {
+              m.content = rewritten.text;
+            }
+            break;
+          }
+        }
+      } catch {
+        /* fail-open */
+      }
       const requestId = uid();
       const assistantMsgId = uid();
       await appendMessage({ id: assistantMsgId, threadId, role: "assistant", content: "", pending: true });
@@ -742,7 +886,7 @@ export const useApp = create<AppState>((set, get) => {
   return {
     ready: false,
     previewMode: !api.isDesktop,
-    appVersion: "0.1.4",
+    appVersion: "0.1.5",
     chaosPaths: null,
 
     providers: [],
@@ -853,7 +997,7 @@ export const useApp = create<AppState>((set, get) => {
           }
         }
         const model = prov ? (prov.models.some((m) => m.id === settings.defaultModel) ? settings.defaultModel : prov.defaultModel || prov.models[0]?.id || "") : "";
-        const info = await api.appInfo().catch(() => ({ version: "0.1.4", platform: "windows-x64", chaosRoot: paths.root }));
+        const info = await api.appInfo().catch(() => ({ version: "0.1.5", platform: "windows-x64", chaosRoot: paths.root }));
 
         set({
           chaosPaths: paths,
@@ -872,7 +1016,7 @@ export const useApp = create<AppState>((set, get) => {
           automations,
           account,
           syncState,
-          appVersion: info.version || "0.1.4",
+          appVersion: info.version || "0.1.5",
           ready: true,
         });
 
@@ -950,8 +1094,12 @@ export const useApp = create<AppState>((set, get) => {
     },
     updateSettings: async (patch) => {
       const next = { ...get().settings, ...patch };
-      if (patch.chatMode) {
-        next.approvalMode = patch.chatMode === "ask" || patch.chatMode === "plan" ? "read-only" : "approval";
+      if (next.chatMode === "ask" || next.chatMode === "plan") {
+        next.approvalMode = "read-only";
+        next.fullAccess = false;
+      } else if (patch.chatMode || patch.fullAccess !== undefined || patch.approvalMode !== undefined) {
+        next.fullAccess = !!next.fullAccess;
+        next.approvalMode = next.fullAccess ? "full" : "approval";
       }
       set({ settings: next });
       try {
@@ -1487,9 +1635,15 @@ export const useApp = create<AppState>((set, get) => {
       writeFlag("chaos.ui.workbenchCollapsed", next);
     },
     setChatMode: async (mode) => {
-      const approvalMode: ApprovalMode = mode === "ask" || mode === "plan" ? "read-only" : "approval";
-      await get().updateSettings({ chatMode: mode, approvalMode });
-      get().toast("info", `已切换到 ${mode === "ask" ? "Ask" : mode === "build" ? "Build" : mode === "plan" ? "Plan" : "Goal"} 模式`, MODE_HINTS[mode]);
+      const readOnly = mode === "ask" || mode === "plan";
+      const fullAccess = readOnly ? false : !!get().settings.fullAccess;
+      const approvalMode: ApprovalMode = readOnly ? "read-only" : fullAccess ? "full" : "approval";
+      await get().updateSettings({ chatMode: mode, approvalMode, fullAccess });
+      get().toast(
+        "info",
+        `已切换到 ${mode === "ask" ? "Ask" : mode === "build" ? "Build" : mode === "plan" ? "Plan" : "Goal"} 模式`,
+        fullAccess ? `${MODE_HINTS[mode]}（完全权限：无需审批）` : MODE_HINTS[mode],
+      );
     },
     renameThread: async (id, title) => {
       const next = title.trim();
@@ -1726,10 +1880,10 @@ export const useApp = create<AppState>((set, get) => {
           if (info.hasUpdate) {
             set({ updateModalOpen: true });
           } else {
-            get().toast("success", "已是最新版本", `当前 v${info.currentVersion} 已是 GitHub 上的最新发布版本`);
+            get().toast("success", "当前已是最新版本", `当前 v${info.currentVersion} 已是最新版本`);
           }
         } else if (info.hasUpdate) {
-          get().toast("info", `发现新版本 v${info.latestVersion}`, "点击顶部栏更新按钮查看发布说明与 GitHub 下载地址");
+          get().toast("info", `发现新版本 v${info.latestVersion}`, "点击顶部栏更新按钮，可在应用内一键下载、静默安装并自动重启");
         }
         return info;
       } catch (e) {
@@ -1750,7 +1904,7 @@ export const useApp = create<AppState>((set, get) => {
     startUpdateInstall: async () => {
       const s = get();
       if (s.updateInstalling) return;
-      const version = s.updateInfo?.latestVersion || "";
+      const version = s.updateInfo?.latestVersion || s.updateInstallVersion || "";
       if (!version) {
         get().toast("error", "无法开始更新", "请先检查更新并获取最新版本信息");
         return;
@@ -1771,7 +1925,7 @@ export const useApp = create<AppState>((set, get) => {
           const cur = get();
           if (!cur.updateInstalling) return;
           if (p.stage === "error") {
-            set({ updateError: p.message || "自动更新失败", updateStage: "error" });
+            set({ updateError: p.message || "更新失败", updateStage: "error" });
             return;
           }
           set({
@@ -1784,12 +1938,28 @@ export const useApp = create<AppState>((set, get) => {
         });
       }
       try {
-        await api.updateInstall();
+        // 1) 应用内后台下载安装包（不跳转 GitHub），并由 updater 插件校验签名与版本绑定
+        const dl = await api.updateDownload();
+        set({
+          updateStage: "downloaded",
+          updatePercent: 100,
+          updateDownloaded: dl.size,
+          updateTotal: dl.size,
+          updateInstallVersion: dl.version || version,
+        });
+        // 2) 静默安装：Windows 上插件启动 NSIS (/S /UPDATE /R) 后退出当前进程并自动重启新版本
         set({ updateStage: "installing" });
+        await api.updateInstall();
+        // 3) 非 Windows / 回退路径：安装返回后主动 relaunch
+        set({ updateStage: "relaunching" });
+        await api.updateRelaunch();
       } catch (e) {
-        const message = errMsg(e);
-        set({ updateInstalling: false, updateStage: "idle", updateError: message });
-        get().toast("error", "自动更新失败", message);
+        const raw = errMsg(e);
+        const message = /channel closed|error sending request|window.*(closed|destroyed)|ipc/i.test(raw)
+          ? "安装程序已接管更新，应用正在重启；若未自动重启，请手动重新打开 Chaos X Code。"
+          : raw;
+        set({ updateInstalling: false, updateStage: "error", updateError: message });
+        get().toast("error", "更新失败", message);
       }
     },
   };

@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
-const VERSION = "0.1.4";
+const VERSION = "0.1.5";
 const GITHUB_OWNER_DEFAULT = "HHH201416";
 const SETUP_NAME = `ChaosXCode_Setup_v${VERSION}.exe`;
 const ZIP_NAME = "ChaosXCode-windows-x64.zip";
@@ -160,6 +160,61 @@ async function main() {
   console.log("  " + SETUP_NAME + "  " + setupSha);
   console.log("  " + ZIP_NAME + "  " + zipSha);
 
+  // 4.5 更新签名（minisign，绑定 app 版本）与 latest.json（Tauri updater 清单）
+  //     私钥只从环境变量或本机用户目录读取，绝不写入仓库或 release/。
+  const desktopDir = path.join(ROOT, "apps", "desktop");
+  const tauriCli = path.join(desktopDir, "node_modules", "@tauri-apps", "cli", "tauri.js");
+  if (!fs.existsSync(tauriCli)) fail("未找到 Tauri CLI：" + tauriCli + "（请先在 apps/desktop 执行 npm install）");
+  const home = process.env.USERPROFILE || process.env.HOME || os.homedir();
+  const keyPath =
+    argValue("--signing-key", "") ||
+    process.env.TAURI_SIGNING_PRIVATE_KEY_PATH ||
+    path.join(home, ".chaos-updater", "chaos-x-code.key");
+  if (!process.env.TAURI_SIGNING_PRIVATE_KEY && !fs.existsSync(keyPath)) {
+    fail("找不到更新签名私钥：" + keyPath + "（请设置 TAURI_SIGNING_PRIVATE_KEY_PATH 或 TAURI_SIGNING_PRIVATE_KEY，私钥绝不能提交到仓库）");
+  }
+  const signEnv = { ...process.env };
+  if (!signEnv.TAURI_SIGNING_PRIVATE_KEY_PASSWORD) signEnv.TAURI_SIGNING_PRIVATE_KEY_PASSWORD = "";
+  const signArgs = [tauriCli, "signer", "sign", "--app-version", VERSION];
+  if (process.env.TAURI_SIGNING_PRIVATE_KEY) signArgs.push("-k", process.env.TAURI_SIGNING_PRIVATE_KEY);
+  else signArgs.push("-f", keyPath);
+  signArgs.push(setupDest);
+  const signRes = spawnSync(process.execPath, signArgs, { cwd: desktopDir, env: signEnv, encoding: "utf8", windowsHide: true });
+  const sigPath = setupDest + ".sig";
+  if (signRes.status !== 0 || !fs.existsSync(sigPath)) {
+    fail("签名安装包失败：" + String(signRes.stderr || signRes.stdout || signRes.error || "未知错误").trim());
+  }
+  const signature = fs.readFileSync(sigPath, "utf8").trim();
+  if (!signature) fail("签名文件为空：" + sigPath);
+  console.log("✓ 更新签名：" + path.basename(sigPath));
+
+  const ownerForUrl = argValue("--github-owner", GITHUB_OWNER_DEFAULT);
+  const downloadUrl = `https://github.com/${ownerForUrl}/chaos-x-code/releases/download/v${VERSION}/${SETUP_NAME}`;
+  const updaterNotes = [
+    `Chaos X Code v${VERSION}`,
+    "",
+    "• 应用内一键自动更新：检查更新 → 后台下载 → 校验签名与 SHA-256 → 静默安装 → 自动重启（与 AXIS 一致，不再跳转 GitHub 或手动下载）。",
+    "• 类 Claude Code 的 Mods 系统：运行时通过 Mod 修改提示词、工具调用与界面（prompt.before / tool.before / tool.after / permission.request / ui.render），支持 Agent 自修改、热加载、/mod 命令、Git 快照回滚与失败熔断。",
+    "• 强制安全边界：不可变内核（只读 + SHA-256 锁定 + 启动校验）、AST 静态扫描、iframe 沙箱试运行、审批门保护。",
+    "• Codex 风格完整工具集：read_file / list_files / grep / glob / search_code / view_image / fetch_url / git_* / update_plan / write_file / apply_patch / multi_edit / delete_file / run_command / rollback / write_mod；支持工作区内绝对路径。",
+    "• 完全权限（Full Access）：Build / Goal 下可一键关闭全部审批直接执行。",
+    "• 会话自动滚动：流式输出与新消息始终跟随到会话最底部，上滚后可点击「回到底部」。",
+  ].join("\n");
+  const latest = {
+    version: VERSION,
+    notes: updaterNotes,
+    pub_date: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
+    platforms: {
+      "windows-x86_64": {
+        signature,
+        url: downloadUrl,
+      },
+    },
+  };
+  const latestPath = path.join(outDir, "latest.json");
+  fs.writeFileSync(latestPath, JSON.stringify(latest, null, 2) + "\n", "utf8");
+  console.log("✓ latest.json（v" + VERSION + " → " + downloadUrl + "）");
+
   // 5. 回填 CLI release.json
   const cliReleasePath = path.join(ROOT, "packages", "cli", "release.json");
   const cliRelease = JSON.parse(fs.readFileSync(cliReleasePath, "utf8"));
@@ -201,12 +256,14 @@ async function main() {
   const summary = {
     version: VERSION,
     setup: { name: SETUP_NAME, path: setupDest, size: fs.statSync(setupDest).size, sha256: setupSha },
+    signature: { name: SETUP_NAME + ".sig", path: sigPath, size: fs.statSync(sigPath).size },
+    latest: { name: "latest.json", path: latestPath, url: downloadUrl },
     zip: { name: ZIP_NAME, path: zipDest, size: zipStat.size, sha256: zipSha },
     portableDir,
     sumsFile: path.join(outDir, "SHA256SUMS.txt"),
   };
   fs.writeFileSync(path.join(outDir, "release-manifest.json"), JSON.stringify(summary, null, 2) + "\n", "utf8");
-  console.log("\n发布产物已就绪：release/");
+  console.log("\n发布产物已就绪：release/（安装包、.sig、latest.json、绿色版 zip、SHA256SUMS.txt）");
 }
 
 main().catch((err) => fail(err && err.stack ? err.stack : String(err)));

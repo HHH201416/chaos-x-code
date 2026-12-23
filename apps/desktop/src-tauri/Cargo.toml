@@ -1,6 +1,6 @@
 [package]
 name = "chaos-x-code"
-version = "0.1.4"
+version = "0.1.5"
 description = "Chaos X Code - Windows desktop AI coding workbench and local coding agent"
 authors = ["Chaos X Code"]
 edition = "2021"
@@ -9,7 +9,7 @@ license = "MIT"
 
 [lib]
 name = "chaos_x_code_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["staticlib", "rlib"]
 
 [[bin]]
 name = "chaos-x-code"
@@ -50,7 +50,14 @@ walkdir = "2"
 dirs = "5"
 which = "6"
 regex = "1"
+glob = "0.3"
 dotenvy = "0.15"
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
+oxc_parser = "0.38.0"
+oxc_allocator = "0.38.0"
+oxc_span = "0.38.0"
+oxc_ast = "0.38.0"
 
 [profile.release]
 panic = "abort"

@@ -1,5 +1,7 @@
 import { useEffect } from "react";
+import { ShieldAlert } from "lucide-react";
 import { useApp } from "./stores/useApp";
+import { useMods } from "./stores/useMods";
 import { TopBar } from "./components/TopBar";
 import { LeftSidebar } from "./components/LeftSidebar";
 import { ChatPanel } from "./components/ChatPanel";
@@ -13,7 +15,7 @@ import { AccountModal } from "./components/AccountModal";
 import { Toasts } from "./components/Toasts";
 import { LogoMark } from "./components/Logo";
 
-function BootScreen() {
+function BootScreen({ label = "正在加载工作台与本地数据…" }: { label?: string }) {
   return (
     <div className="app-shell">
       <div className="relative z-10 flex flex-1 flex-col items-center justify-center gap-4">
@@ -24,7 +26,7 @@ function BootScreen() {
           <div className="text-[17px] font-semibold tracking-[-0.01em] text-white">
             Chaos <span className="text-[var(--accent-bright)]">X</span> Code
           </div>
-          <div className="mt-1 text-[12px] text-[var(--text-sub)]">正在加载工作台与本地数据…</div>
+          <div className="mt-1 text-[12px] text-[var(--text-sub)]">{label}</div>
         </div>
         <div className="flex gap-1.5">
           {[0, 1, 2].map((i) => (
@@ -36,13 +38,80 @@ function BootScreen() {
   );
 }
 
+/** Startup gate: refuses to launch when immutable kernel files fail the SHA-256 lock check. */
+function KernelBlockedScreen() {
+  const kernel = useMods((s) => s.kernel);
+  const verifyKernel = useMods((s) => s.verifyKernel);
+  if (!kernel) return null;
+  return (
+    <div className="app-shell">
+      <div className="relative z-10 flex flex-1 items-center justify-center p-6">
+        <div
+          className="panel anim-pop w-full max-w-[620px] !rounded-[18px] p-6"
+          style={{ border: "1px solid rgba(239,68,68,0.4)", background: "linear-gradient(180deg, rgba(38,18,22,0.98), rgba(15,11,15,0.98))", boxShadow: "0 28px 90px rgba(0,0,0,0.6)" }}
+        >
+          <div className="flex items-start gap-3">
+            <span className="flex h-[42px] w-[42px] flex-shrink-0 items-center justify-center rounded-[12px]" style={{ background: "rgba(239,68,68,0.16)", border: "1px solid rgba(239,68,68,0.35)" }}>
+              <ShieldAlert size={22} className="text-[#fca5a5]" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#fca5a5]">Immutable Kernel Lock</div>
+              <h1 className="mt-1 text-[18px] font-semibold text-white">内核完整性校验失败，已拒绝启动</h1>
+              <p className="mt-1.5 text-[12px] leading-relaxed text-[var(--text-sub)]">
+                安全文件（主进程入口、preload、<span className="mono">src/kernel/</span>、安全扫描器、审批门与沙箱模块）受只读哈希锁定。
+                检测到以下文件与 <span className="mono">kernel.lock.json</span> 记录不一致，应用已停止加载以避免被篡改的内核运行。
+                请恢复这些文件到官方版本后重新校验。
+              </p>
+            </div>
+          </div>
+
+          <div className="scroll mt-4 max-h-[240px] space-y-1.5 overflow-y-auto">
+            {kernel.tampered.length === 0 ? (
+              <div className="rounded-[9px] border border-[var(--border)] bg-black/25 px-3 py-2 text-[11.5px] text-[var(--text-sub)]">{kernel.detail || "校验失败"}</div>
+            ) : (
+              kernel.tampered.map((t) => (
+                <div key={t.path} className="rounded-[9px] border border-[rgba(239,68,68,0.28)] bg-[rgba(239,68,68,0.06)] px-3 py-2 text-[11px]">
+                  <div className="mono break-all font-semibold text-[#fecaca]">{t.path}</div>
+                  <div className="mt-0.5 text-[var(--text-sub)]">{t.reason}</div>
+                  <div className="mono mt-0.5 break-all text-[10px] text-[var(--text-faint)]">
+                    expected {String(t.expected || "").slice(0, 16)}… · actual {String(t.actual || "").slice(0, 16)}…
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="mt-4 flex items-center gap-2">
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => void verifyKernel()}>
+              重新校验
+            </button>
+            <button type="button" className="btn btn-sm" onClick={() => window.close()}>
+              退出应用
+            </button>
+            <span className="ml-auto text-[10.5px] text-[var(--text-faint)]">校验时间 {kernel.checkedAt ? new Date(kernel.checkedAt).toLocaleString() : "—"}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
   const ready = useApp((s) => s.ready);
   const init = useApp((s) => s.init);
+  const kernel = useMods((s) => s.kernel);
+  const kernelChecked = useMods((s) => s.kernelChecked);
 
   useEffect(() => {
     void init();
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Startup immutable-kernel verification + Mod hot reload polling.
+  useEffect(() => {
+    void useMods.getState().verifyKernel();
+    useMods.getState().startPolling();
+    return () => useMods.getState().stopPolling();
   }, []);
 
   // In-app automation scheduler: every 30s checks enabled automations whose interval elapsed.
@@ -53,7 +122,8 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, []);
 
-  if (!ready) return <BootScreen />;
+  if (kernelChecked && kernel && !kernel.ok) return <KernelBlockedScreen />;
+  if (!ready || !kernelChecked) return <BootScreen label={!ready ? "正在加载工作台与本地数据…" : "正在校验不可变内核完整性…"} />;
 
   return (
     <div className="app-shell">

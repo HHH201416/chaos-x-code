@@ -20,7 +20,15 @@ import type {
   DirListing,
   FilePreview,
   GitStatus,
+  KernelStatus,
   Message,
+  ModHistoryResult,
+  ModInfo,
+  ModList,
+  ModLogEntry,
+  ModValidation,
+  PlanStep,
+  UpdateDownloadResult,
   ModelInfo,
   ProviderChatArgs,
   ProviderHealth,
@@ -116,8 +124,17 @@ export const api = {
   updateOpen(url: string): Promise<void> {
     return isDesktop ? call("update_open", { url }) : mockApi.updateOpen(url);
   },
+  /** Downloads + verifies the installer in-app (emits `update://progress`). */
+  updateDownload(): Promise<UpdateDownloadResult> {
+    return isDesktop ? call("update_download") : mockApi.updateDownload();
+  },
+  /** Re-verifies cached bytes and hands off to the silent NSIS installer. */
   updateInstall(): Promise<void> {
     return isDesktop ? call("update_install") : mockApi.updateInstall();
+  },
+  /** Fallback relaunch when installation returns without exiting the process. */
+  updateRelaunch(): Promise<void> {
+    return isDesktop ? call("update_relaunch") : mockApi.updateRelaunch();
   },
   onUpdateProgress(handler: (p: UpdateProgress) => void): () => void {
     if (!isDesktop) return () => {};
@@ -302,6 +319,52 @@ export const api = {
   },
   settingsSet(settings: AppSettings): Promise<AppSettings> {
     return isDesktop ? call("settings_set", { settings }) : mockApi.settingsSet({ settings });
+  },
+  // ---------- v0.1.5: plan / Mods / kernel lock ----------
+  planGet(threadId: string): Promise<PlanStep[]> {
+    return isDesktop ? call("plan_get", { threadId }) : mockApi.planGet(threadId);
+  },
+  modList(): Promise<ModList> {
+    return isDesktop ? call("mod_list") : mockApi.modList();
+  },
+  modRead(id: string): Promise<ModInfo> {
+    return isDesktop ? call("mod_read", { id }) : mockApi.modRead(id);
+  },
+  modValidate(code: string): Promise<ModValidation> {
+    return isDesktop ? call("mod_validate", { code }) : mockApi.modValidate(code);
+  },
+  modSave(args: { id: string; description?: string; code: string; enabled?: boolean; source?: string }): Promise<ModInfo> {
+    return isDesktop ? call("mod_save", args) : mockApi.modSave(args);
+  },
+  modDelete(id: string): Promise<void> {
+    return isDesktop ? call("mod_delete", { id }) : mockApi.modDelete(id);
+  },
+  modSetEnabled(id: string, enabled: boolean): Promise<ModInfo> {
+    return isDesktop ? call("mod_set_enabled", { id, enabled }) : mockApi.modSetEnabled(id, enabled);
+  },
+  modRecordFailure(args: { origin?: string; stage?: string; error: string }): Promise<{ consecutiveFailures: number; frozen: boolean; frozenAt: string | null; lastError: string | null; threshold: number }> {
+    return isDesktop ? call("mod_record_failure", args) : mockApi.modRecordFailure(args);
+  },
+  modRecordSuccess(): Promise<{ consecutiveFailures: number; frozen: boolean; frozenAt: string | null; lastError: string | null; threshold: number }> {
+    return isDesktop ? call("mod_record_success") : mockApi.modRecordSuccess();
+  },
+  modResetCircuit(): Promise<{ consecutiveFailures: number; frozen: boolean; frozenAt: string | null; lastError: string | null; threshold: number }> {
+    return isDesktop ? call("mod_reset_circuit") : mockApi.modResetCircuit();
+  },
+  modLog(args: { level?: string; modId?: string; event: string; message: string }): Promise<void> {
+    return isDesktop ? call("mod_log", args) : mockApi.modLog(args);
+  },
+  modLogs(args: { limit?: number; id?: string } = {}): Promise<ModLogEntry[]> {
+    return isDesktop ? call("mod_logs", { limit: args.limit ?? null, id: args.id ?? null }) : mockApi.modLogs(args);
+  },
+  modHistory(): Promise<ModHistoryResult> {
+    return isDesktop ? call("mod_history") : mockApi.modHistory();
+  },
+  modRollback(commit?: string): Promise<string> {
+    return isDesktop ? call("mod_rollback", { commit: commit ?? null }) : mockApi.modRollback(commit);
+  },
+  kernelVerify(): Promise<KernelStatus> {
+    return isDesktop ? call("kernel_verify") : mockApi.kernelVerify();
   },
   // ---------- v0.1.4: todos / knowledge / automations ----------
   todoList(): Promise<Todo[]> {

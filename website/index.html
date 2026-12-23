@@ -9,10 +9,10 @@
   <link rel="icon" href="favicon.ico" sizes="any" />
   <link rel="icon" type="image/png" href="assets/logo.png" />
   <link rel="apple-touch-icon" href="assets/icon-1024.png" />
-  <meta property="og:title" content="Chaos X Code v0.1.4" />
+  <meta property="og:title" content="Chaos X Code v0.1.5" />
   <meta property="og:description" content="Windows 桌面 AI 编程工作台与本地编码 Agent：Diff 审批、终端审批、检查点回滚、Rust 后端密钥托管。" />
   <meta property="og:image" content="assets/icon-1024.png" />
-  <link rel="stylesheet" href="styles.css?v=0.1.4" />
+  <link rel="stylesheet" href="styles.css?v=0.1.5" />
 </head>
 <body>
 
@@ -21,7 +21,7 @@
     <a class="brand" href="#top">
       <img src="assets/logo.svg" alt="Chaos X Code logo" />
       <span>Chaos X Code</span>
-      <span class="ver" data-release="version">v0.1.4</span>
+      <span class="ver" data-release="version">v0.1.5</span>
     </a>
     <nav class="nav-links" aria-label="主导航">
       <a href="#features">能力</a>
@@ -39,7 +39,7 @@
     <!-- Hero -->
     <section class="hero" aria-labelledby="hero-title">
       <div>
-        <span class="eyebrow"><span class="dot"></span> v0.1.4 正式发布 · Windows x64 · 本地优先</span>
+        <span class="eyebrow"><span class="dot"></span> v0.1.5 正式发布 · Windows x64 · 本地优先</span>
         <h1 id="hero-title">把 AI 编程装进<br />你的 Windows 桌面</h1>
         <p class="lede">
           Chaos X Code 是一个<strong>桌面 AI 编程工作台 + 本地编码 Agent</strong>：选择工作区、下达指令，模型通过工具读取代码、提出修改；
@@ -59,6 +59,9 @@
           <span class="pill"><b>Rust</b> 后端代理</span>
           <span class="pill"><b>AES-256-GCM</b> 密钥加密</span>
           <span class="pill"><b>SQLite</b> 会话 / 审计 / 检查点</span>
+          <span class="pill"><b>应用内更新</b> 后台下载 / 静默安装 / 自动重启</span>
+          <span class="pill"><b>Mods</b> 运行时自修改 + 安全边界</span>
+          <span class="pill"><b>完全权限</b> 可选免审批</span>
           <span class="pill"><b>MIT</b> 许可</span>
           <span class="pill">Win10 1809+ / Win11</span>
         </div>
@@ -69,7 +72,7 @@
         <div class="window-bar">
           <img src="assets/logo.svg" alt="" />
           <span class="title">Chaos X Code</span>
-          <span class="tag">v0.1.4 · DSH 布局 + 阅读层级</span>
+          <span class="tag">v0.1.5 · 应用内更新 + Mods</span>
         </div>
         <div class="window-body">
           <div class="mock-col">
@@ -184,13 +187,13 @@
     <section id="download">
       <div class="section-head">
         <div class="kicker">Download</div>
-        <h2>下载 Chaos X Code <span class="mono" data-release="version" style="color:var(--accent-bright)">v0.1.4</span></h2>
+        <h2>下载 Chaos X Code <span class="mono" data-release="version" style="color:var(--accent-bright)">v0.1.5</span></h2>
         <p>Windows x64（Windows 10 1809+ / Windows 11）。安装包与绿色版二选一；开发者也可以通过 npm 一行命令获取。</p>
       </div>
       <div class="dl-grid">
         <div class="dl-card featured">
           <span class="badge">推荐 · 中文深色安装向导</span>
-          <h3>安装包 <span class="mono" style="font-size:12.5px;color:var(--text-sub)" data-release="setupName">ChaosXCode_Setup_v0.1.4.exe</span></h3>
+          <h3>安装包 <span class="mono" style="font-size:12.5px;color:var(--text-sub)" data-release="setupName">ChaosXCode_Setup_v0.1.5.exe</span></h3>
           <p class="sub">向导式安装，可选“完成后启动 Chaos X Code”与“打开 .chaos 配置目录”；支持静默安装 <code>/S</code>；卸载时可选保留 <code>.chaos</code> 数据。</p>
           <div class="size" data-release="setupSize">—</div>
           <a class="btn btn-primary" href="#" data-dl="setup">
@@ -341,6 +344,21 @@ chaos-x-code</pre>
       </div>
       <div>
         <div class="log-item">
+          <div class="v">v0.1.5<small>更新与 Mods</small></div>
+          <div>
+            <h4>应用内一键自动更新 · 类 Claude Code Mods 系统 · 完全权限 · 会话自动滚动</h4>
+            <ul>
+              <li><b>应用内一键自动更新</b>：检查更新读取 <code>latest.json</code>，显示当前版本、最新版本与更新日志；点击「安装更新」后在应用内后台下载并显示百分比与已下载 / 总大小，自动校验更新签名与 SHA-256，随后静默安装（<code>/S /UPDATE /R</code>）并自动重启进入新版本；不跳转 GitHub、不弹安装向导，失败给出中文提示并可重试。</li>
+              <li><b>Mods 运行时</b>：Mod 可通过 <code>prompt.before</code> / <code>tool.before</code> / <code>tool.after</code> / <code>permission.request</code> / <code>ui.render</code> 中间件修改提示词、拦截或清洗工具调用、参与审批决策与渲染界面；支持多 Mod 顺序链与热重载。</li>
+              <li><b>Agent 自修改</b>：对话中「写一个 mod 实现…」由 <code>write_mod</code> 自动生成、静态校验、沙箱试运行并经确认后热加载；支持 <code>/mod list|enable|disable|reload|undo</code> 与 设置 → Mods 面板（列表、开关、新建 / 导入、日志、Git 快照回滚、熔断重置）。</li>
+              <li><b>强制安全边界</b>：不可变内核（主进程入口、<code>src/kernel/</code>、安全扫描器、审批门、沙箱）只读并由 <code>kernel.lock.json</code> 哈希锁定，启动校验失败拒绝启动；AST 扫描拦截 eval / 动态 import / 网络 / DOM / 宿主命令 / 受保护路径；Mod 运行于隔离 iframe 沙箱；每次自修改自动 Git 快照；连续 3 次失败自动熔断。</li>
+              <li><b>Codex 风格完整工具集与路径修复</b>：新增 grep / glob / view_image / fetch_url / git_log / git_show / update_plan / multi_edit / delete_file / write_mod 等；工具接受工作区内绝对路径，修复大量「路径越界」失败。</li>
+              <li><b>完全权限（Full Access）</b>：Build / Goal 可开启完全权限，写入、修改、删除、命令与写 Mod 无需任何审批直接执行；Ask / Plan 始终只读。</li>
+              <li><b>会话自动滚动</b>：流式输出、新消息、工具卡与审批卡出现时持续跟随到会话最底部；手动上滚后暂停跟随并提供「回到底部」按钮。</li>
+            </ul>
+          </div>
+        </div>
+        <div class="log-item">
           <div class="v">v0.1.4<small>DSH 工作台</small></div>
           <div>
             <h4>DSH 形态工作台 · Codex 风格阅读层级 · 四种协作模式</h4>
@@ -437,6 +455,6 @@ chaos-x-code</pre>
 </footer>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<script src="download.js?v=0.1.4"></script>
+<script src="download.js?v=0.1.5"></script>
 </body>
 </html>

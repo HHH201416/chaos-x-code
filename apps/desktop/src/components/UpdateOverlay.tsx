@@ -12,7 +12,9 @@ import { LogoMark } from "./Logo";
 export function UpdateOverlay() {
   const installing = useApp((s) => s.updateInstalling);
   const stage = useApp((s) => s.updateStage);
-  const version = useApp((s) => s.updateInstallVersion) || useApp((s) => s.updateInfo?.latestVersion) || "";
+  const installVersion = useApp((s) => s.updateInstallVersion);
+  const latestVersion = useApp((s) => s.updateInfo?.latestVersion);
+  const version = installVersion || latestVersion || "";
   const downloaded = useApp((s) => s.updateDownloaded);
   const total = useApp((s) => s.updateTotal);
   const percent = useApp((s) => s.updatePercent);
@@ -22,16 +24,22 @@ export function UpdateOverlay() {
   const pct = Math.max(0, Math.min(100, percent || (total > 0 ? (downloaded / total) * 100 : 0)));
   const isDownloading = stage === "downloading";
   const isVerifying = stage === "verifying";
+  const isDownloaded = stage === "downloaded";
   const isInstalling = stage === "installing";
+  const isRelaunching = stage === "relaunching";
   const stageLabel = isDownloading
-    ? `正在下载安装包${total > 0 ? ` ${formatBytes(downloaded)} / ${formatBytes(total)}` : ""}`
+    ? `正在后台下载安装包${total > 0 ? ` ${formatBytes(downloaded)} / ${formatBytes(total)}` : ""}`
     : isVerifying
-      ? "正在校验安装包完整性（SHA-256）"
-      : isInstalling
-        ? "正在后台静默安装，完成后将自动重启应用"
-        : stage === "checking"
-          ? "正在获取最新版本信息"
-          : "正在准备更新";
+      ? "正在校验签名与 SHA-256"
+      : isDownloaded
+        ? "校验通过，准备静默安装"
+        : isInstalling
+          ? "正在后台静默安装，完成后将自动重启应用"
+          : isRelaunching
+            ? "安装完成，正在重启进入新版本…"
+            : stage === "checking"
+              ? "正在获取最新版本信息"
+              : "正在准备更新";
 
   return (
     <div
@@ -96,11 +104,11 @@ export function UpdateOverlay() {
                 {stageLabel}
               </span>
               <span className="mono text-[11px] text-[var(--text-faint)]">
-                {isInstalling ? "安装中" : `${Math.round(pct)}%`}
+                {isInstalling || isRelaunching ? (isRelaunching ? "重启中" : "安装中") : `${Math.round(pct)}%`}
               </span>
             </div>
             <div className="mt-2.5 h-[6px] w-full overflow-hidden rounded-full bg-white/[0.06]">
-              {isInstalling ? (
+              {isInstalling || isRelaunching ? (
                 <div
                   className="h-full w-1/2 rounded-full"
                   style={{
@@ -122,7 +130,9 @@ export function UpdateOverlay() {
             <div className="mt-2.5 text-left text-[10.5px] leading-relaxed text-[var(--text-faint)]">
               {isInstalling
                 ? "应用即将暂时退出，屏幕中央会继续显示安装提示；安装向导不会弹出，安装完成后 Chaos X Code 会自动重新打开。"
-                : "安装包由 GitHub Releases 官方发布并校验 SHA-256；不会显示安装向导，也不需要手动点击下一步。"}
+                : isRelaunching
+                  ? "安装程序已接管更新，应用会自动重新启动并显示新版本号。"
+                  : "安装包由 GitHub Releases 发布，自动校验更新签名与 SHA-256；不会显示安装向导，也不需要手动点击下一步。"}
             </div>
           </div>
 

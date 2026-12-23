@@ -314,15 +314,16 @@ function releaseBody(assetsInfo) {
   const lines = [
     `## Chaos X Code ${TAG}`,
     "",
-    "### 主要变更（v0.1.4）",
+    "### 主要变更（v0.1.5）",
     "",
-    "- **DSH 形态工作台布局**：顶部栏（Logo / 工作区切换 / 会话标题 / 模式 / Provider 与模型 / 运行停止 / 检查更新 / 工作台开关 / 设置 / 同步 / 账号）、可折叠左侧栏（工作区、新建会话、会话列表重命名与删除、文件树 / 我的待办 / 任务看板 / 知识库 / 插件·技能 / 自动化任务 / 设置入口）、中间会话区、可折叠右侧工作台（文件树 + Monaco 只读预览 / Diff 审查 / 终端 / 待办 / 设置）与底部状态栏（模型、上下文占用、Token、轮次、同步、版本）。",
-    "- **Codex 风格阅读层级**：AI 正文以 `#F8FAFC` 15.5px / 1.75 行高突出显示；思考折叠为一行「已思考 3.2s」并可展开；工具卡默认折叠，仅显示图标、工具名、参数摘要与状态，可展开参数与结果；审批卡展示内联 Diff 或命令全文；用户气泡、系统提示、代码块采用清晰层级。",
-    "- **四种协作模式**：Ask 只读问答、Build 调用工具且写入与命令需审批、Plan 先给计划、Goal 自主多步执行并保留关键审批；**移除工具调用次数上限**，循环直到模型结束或手动停止。",
-    "- **资源中心与账号同步**：任务看板、知识库（SQLite）、插件·技能、自动化任务；本地账号注册 / 登录与云同步（projects / threads / messages / todos / settings 写入同步镜像目录，不同步 API Key / vault / `.env` / 代码工作区）。",
-    "- **工具调用状态持久化**：新增 `tool_call_list` 命令，重启或切换会话后历史工具卡仍显示真实状态、参数与结果。",
-    "- **延续**：一键自动更新（下载 → SHA-256 校验 → 静默安装 → 自动重启）、内置默认 API 开箱即用、自定义 Provider 覆盖与 GitHub Releases 检查更新。",
-    "- **说明**：v0.1.1 / v0.1.2 旧版本客户端不包含自动更新逻辑，首次需手动安装；v0.1.3 起可一键自动更新至 v0.1.4。",
+    "- **应用内一键自动更新（与 AXIS 一致）**：点击「检查更新」请求 `releases/latest/download/latest.json`，显示当前版本 / 最新版本 / 更新日志；点「安装更新」后在应用内后台下载（显示百分比、已下载 / 总大小与状态），自动校验更新签名与 SHA-256，随后以 `/S /UPDATE /R` 静默安装并自动重启进入新版本。全程不跳转 GitHub、不弹安装向导，失败给出中文提示并可重试；顶部栏 / 设置页 / 底部状态栏实时显示：检查中、发现新版本、下载中、校验中、安装中、待重启、已是最新、失败。",
+    "- **类 Claude Code 的 Mods 系统**：运行时 Mod 可挂钩 `prompt.before` / `tool.before` / `tool.after` / `permission.request` / `ui.render`，支持 observe / rewrite / answer / wrap 中间件组合与多 Mod 顺序链；`.chaos/mods/<id>/{.claude-plugin/plugin.json,hooks/hooks.json,hooks/register.ts,types/index.d.ts}`；对话中让 Agent「写一个 mod 实现…」即可通过 `write_mod` 生成并安装，自动静态校验 + 沙箱试运行 + 确认后热加载；`/mod list|enable|disable|reload|undo` 命令；设置 → Mods 面板管理列表、开关、新建/导入、日志、Git 快照回滚与熔断重置。",
+    "- **强制安全边界**：不可变内核（主进程入口、preload、`src/kernel/`、安全扫描器、审批门、沙箱）只读并由 `kernel.lock.json` SHA-256 锁定，启动校验失败拒绝启动并告警；oxc AST 扫描拦截 eval / 动态 import / 网络 / DOM / 宿主调用 / 受保护路径；Mod 在隔离 iframe 沙箱中加载；每次自修改自动 Git 快照可回滚；连续 3 次自修改失败自动熔断，需手动重置。",
+    "- **Codex 风格工具集**：`read_file` / `list_files` / `search_code` / `grep` / `glob` / `view_image` / `fetch_url` / `git_status` / `git_diff` / `git_log` / `git_show` / `update_plan` / `write_file` / `apply_patch` / `multi_edit` / `delete_file` / `run_command` / `rollback` / `write_mod`；修复工具路径校验，接受工作区内绝对路径（如 `D:\\AXI\\…`），不再误报「路径越界」。",
+    "- **完全权限（Full Access）**：Build / Goal 下可在设置中开启完全权限，写入、修改、删除、命令与写 Mod 无需任何审批直接执行（顶部栏显示「完全权限」标记）；Ask / Plan 始终只读。",
+    "- **会话自动滚动**：流式生成、工具卡与审批卡出现、新消息发送与会话切换时自动保持在会话最底部；手动上滚后暂停跟随并显示「回到底部」按钮。",
+    "- **延续**：DSH 形态工作台与 Codex 风格阅读层级、四模式、资源中心、账号云同步、历史工具卡状态持久化、内置默认 API、工作区路径沙箱。",
+    "- **说明**：v0.1.4 及更早版本客户端使用旧更新流程；从 v0.1.5 起可应用内一键后台下载、静默安装并自动重启。",
     "",
     "### 下载",
     "",
@@ -352,11 +353,11 @@ function releaseBody(assetsInfo) {
   lines.push(
     "```",
     "",
-    "> 检查更新与自动更新：点击顶部栏下载图标或「设置 → 关于与更新 → 检查更新」，发现新版本后点击「立即更新 vX」即可自动下载、静默安装并重启。",
+    "> 应用内更新：点击顶部栏下载图标或「设置 → 关于与更新 → 检查更新」，发现新版本后点击「安装更新」即可应用内后台下载、校验签名与 SHA-256、静默安装并自动重启；更新源 `https://github.com/" + OWNER + "/" + REPO + "/releases/latest/download/latest.json`。",
     "",
     "> 内置 API 说明：默认凭据编译进发布版后端，便于开箱即用，但可被有能力的用户从安装包中提取；建议仅在受控范围内分发，或替换为带额度限制的专用 Key / 自建转发网关后重新构建。",
     "",
-    `官网源码：\`website/\` · 更新源：https://api.github.com/repos/${OWNER}/${REPO}/releases/latest`
+    `官网源码：\`website/\` · 更新源：https://github.com/${OWNER}/${REPO}/releases/latest/download/latest.json`
   );
   return lines.join("\n");
 }
@@ -369,6 +370,8 @@ function collectReleaseAssets() {
   const releaseDir = path.join(ROOT, "release");
   const list = [
     { name: SETUP_NAME, file: path.join(releaseDir, SETUP_NAME), desc: "Windows x64 安装包（中文深色向导）", type: "application/vnd.microsoft.portable-executable" },
+    { name: SETUP_NAME + ".sig", file: path.join(releaseDir, SETUP_NAME + ".sig"), desc: "安装包更新签名（Tauri updater / minisign）", type: "text/plain; charset=utf-8" },
+    { name: "latest.json", file: path.join(releaseDir, "latest.json"), desc: "应用内更新清单（版本号、下载 URL、签名）", type: "application/json; charset=utf-8" },
     { name: ZIP_NAME, file: path.join(releaseDir, ZIP_NAME), desc: "Windows x64 绿色版", type: "application/zip" },
     { name: "SHA256SUMS.txt", file: path.join(releaseDir, "SHA256SUMS.txt"), desc: "SHA-256 校验清单", type: "text/plain; charset=utf-8" },
   ];

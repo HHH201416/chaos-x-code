@@ -7,9 +7,19 @@ import type {
   Approval,
   Automation,
   KnowledgeNote,
+  KernelStatus,
+  ModCircuitState,
+  ModHistoryEntry,
+  ModHistoryResult,
+  ModInfo,
+  ModList,
+  ModLogEntry,
+  ModValidation,
+  PlanStep,
   SyncResult,
   SyncState,
   Todo,
+  UpdateDownloadResult,
   AuditLog,
   ChaosPaths,
   ChatDone,
@@ -61,7 +71,14 @@ const state = {
     lastWorkspaceId: null,
     workbuddyConsent: false,
     networkHealthCheck: true,
+    fullAccess: false,
+    selfModifyAutoApply: false,
   } as AppSettings,
+  plans: {} as Record<string, PlanStep[]>,
+  mods: [] as ModInfo[],
+  modLogs: [] as ModLogEntry[],
+  modHistory: [] as ModHistoryEntry[],
+  modCircuit: { consecutiveFailures: 0, frozen: false, frozenAt: null, lastError: null, threshold: 3 } as ModCircuitState,
   providers: [] as ProviderSummary[],
   vault: { deepseek: false } as Record<string, boolean>,
   threads: [] as Thread[],
@@ -460,13 +477,13 @@ export const mockApi = {
     if (args.name === "run_command") {
       const cmd = String(args.args.command || "");
       const whitelisted = state.settings.commandWhitelist.some((w) => cmd.startsWith(w));
-      const auto = mode === "auto" || (mode === "approval" && whitelisted);
+      const auto = mode === "auto" || mode === "full" || (mode === "approval" && whitelisted);
       approval = {
         id,
         threadId: args.threadId,
         toolCallId: args.toolCallId,
         kind: "run_command",
-        title: auto ? "运行命令（白名单自动批准）" : "运行命令",
+        title: mode === "full" || mode === "auto" ? "运行命令（完全权限，无需审批）" : auto ? "运行命令（白名单自动批准）" : "运行命令",
         detail: cmd,
         path: null,
         command: cmd,
@@ -476,6 +493,33 @@ export const mockApi = {
         status: auto ? "approved" : "pending",
         modifiedArgs: null,
         additions: 0,
+        deletions: 0,
+        createdAt: now(),
+        decidedAt: auto ? now() : null,
+      };
+    } else if (args.name === "write_mod") {
+      const id = String(args.args.id || "my-mod");
+      const code = String(args.args.code || "");
+      const existing = state.mods.find((m) => m.id === id);
+      const v = await this.modValidate(code);
+      if (!v.ok) throw new Error("Mod 静态校验未通过：" + v.issues.map((i) => i.message).join("；"));
+      if (state.modCircuit.frozen) throw new Error("自修改功能已熔断（连续 3 次失败），请在 设置 → Mods → 自修改 中手动重置后再试。");
+      const auto = mode === "auto" || mode === "full" || (mode === "approval" && state.settings.selfModifyAutoApply);
+      approval = {
+        id,
+        threadId: args.threadId,
+        toolCallId: args.toolCallId,
+        kind: "write_mod",
+        title: auto ? "安装 Mod（自修改自动应用）" : "安装 Mod（自修改，需确认）",
+        detail: `${id}：${String(args.args.description || "未命名 Mod")}（${code.length} 字节；事件：${v.events.join("、") || "无钩子"}）`,
+        path: `.chaos/mods/${id}`,
+        command: null,
+        diff: null,
+        beforeContent: existing?.code || "",
+        afterContent: code,
+        status: auto ? "approved" : "pending",
+        modifiedArgs: null,
+        additions: 1,
         deletions: 0,
         createdAt: now(),
         decidedAt: auto ? now() : null,
@@ -492,24 +536,35 @@ export const mockApi = {
       if (args.name === "write_file") after = String(args.args.content || "");
       else after = before.replace(String(args.args.old_string || ""), String(args.args.new_string || ""));
       const { diff, add, del } = computeDiff(before, after);
+      const auto = mode === "auto" || mode === "full";
+      const kind = (args.name === "edit_file" ? "apply_patch" : args.name) as Approval["kind"];
       approval = {
         id,
         threadId: args.threadId,
         toolCallId: args.toolCallId,
-        kind: args.name as Approval["kind"],
-        title: args.name === "write_file" ? "写入文件" : "修改文件",
+        kind,
+        title:
+          auto
+            ? "修改文件（完全权限，无需审批）"
+            : kind === "write_file"
+              ? "写入文件"
+              : kind === "delete_file"
+                ? "删除文件"
+                : kind === "multi_edit"
+                  ? "批量修改文件"
+                  : "修改文件",
         detail: String(args.args.summary || path),
         path,
         command: null,
         diff,
         beforeContent: before,
         afterContent: after,
-        status: mode === "auto" ? "approved" : "pending",
+        status: auto ? "approved" : "pending",
         modifiedArgs: null,
         additions: add,
         deletions: del,
         createdAt: now(),
-        decidedAt: mode === "auto" ? now() : null,
+        decidedAt: auto ? now() : null,
       };
     }
     state.approvals.unshift(approval);
@@ -554,9 +609,52 @@ export const mockApi = {
     }
     if (args.name === "git_status") return { ok: true, output: "On branch main\nnothing to commit, working tree clean", error: null, checkpointId: null, approvalId: null };
     if (args.name === "git_diff") return { ok: true, output: "", error: null, checkpointId: null, approvalId: null };
+    if (args.name === "git_log") return { ok: true, output: "a1b2c3d Initial commit\n9f8e7d6 Add notes editor", error: null, checkpointId: null, approvalId: null };
+    if (args.name === "git_show") return { ok: true, output: "commit a1b2c3d (HEAD -> main)\n\n    Initial commit", error: null, checkpointId: null, approvalId: null };
+    if (args.name === "grep" || args.name === "glob") return { ok: true, output: Object.keys(SAMPLE_FILES).join("\n"), error: null, checkpointId: null, approvalId: null };
+    if (args.name === "view_image") return { ok: true, output: `已检查图像：${String(args.args.path || "")}\n格式：PNG\n尺寸：640×480\n大小：1024 字节`, error: null, checkpointId: null, approvalId: null };
+    if (args.name === "fetch_url" || args.name === "web_fetch") return { ok: true, output: `URL: ${String(args.args.url || "")}\nHTTP 200（预览模式模拟）`, error: null, checkpointId: null, approvalId: null };
+    if (args.name === "update_plan" || args.name === "todo_write") {
+      const items = (args.args.plan as Array<{ step?: string; title?: string; status?: string }> | undefined) || [];
+      const steps: PlanStep[] = items.map((i) => ({ step: String(i.step || i.title || ""), status: String(i.status || "pending") }));
+      state.plans[args.threadId] = steps;
+      return { ok: true, output: `计划已更新（${steps.length} 步）`, error: null, checkpointId: null, approvalId: null };
+    }
     if (args.name === "run_command") {
       const cmd = String(args.args.command || "");
       return { ok: true, output: `模拟执行: ${cmd}\n（浏览器预览模式不会真正执行命令）`, error: null, checkpointId: null, approvalId: args.approvalId || null };
+    }
+    if (args.name === "write_mod") {
+      const id = String(args.args.id || "");
+      const code = String(args.args.code || "");
+      const description = String(args.args.description || "");
+      const approval = state.approvals.find((a) => a.id === args.approvalId && a.kind === "write_mod");
+      if (!approval || (approval.status !== "approved" && approval.status !== "modified")) {
+        return { ok: false, output: "", error: "操作未获批准，已拒绝执行", checkpointId: null, approvalId: null };
+      }
+      approval.status = "used";
+      const info: ModInfo = {
+        id,
+        name: id,
+        description,
+        version: "1.0.0",
+        dir: `C:\\demo\\aurora-notes\\.chaos\\mods\\${id}`,
+        entry: "hooks/register.ts",
+        code,
+        enabled: true,
+        installedAt: now(),
+        updatedAt: now(),
+        hash: String(code.length),
+        signature: `sig:${id}:${code.length}`,
+        source: "agent",
+        error: null,
+      };
+      const idx = state.mods.findIndex((m) => m.id === id);
+      if (idx >= 0) state.mods[idx] = info;
+      else state.mods.push(info);
+      state.modHistory.unshift({ hash: uid(), short: uid().slice(0, 7), at: now(), subject: `mod(${id}): save ${id}` });
+      state.modLogs.push({ at: now(), level: "info", modId: id, event: "mod.create", message: `新建 Mod（agent，${code.length} 字节）` });
+      return { ok: true, output: `已安装并启用 Mod「${id}」（${code.length} 字节）。已热加载，可在 设置 → Mods 中查看、禁用或回滚。`, error: null, checkpointId: null, approvalId: args.approvalId || null };
     }
     // mutating file tools
     const approval = state.approvals.find((a) => a.id === args.approvalId);
@@ -636,9 +734,142 @@ export const mockApi = {
   },
   async settingsSet(args: { settings: AppSettings }): Promise<AppSettings> {
     const next = { ...args.settings };
-    next.approvalMode = next.chatMode === "ask" || next.chatMode === "plan" ? "read-only" : "approval";
+    if (next.chatMode === "ask" || next.chatMode === "plan") {
+      next.approvalMode = "read-only";
+      next.fullAccess = false;
+    } else {
+      next.approvalMode = next.fullAccess ? "full" : "approval";
+    }
     state.settings = next;
     return { ...state.settings };
+  },
+  async planGet(threadId: string): Promise<PlanStep[]> {
+    return state.plans[threadId] || [];
+  },
+  async modList(): Promise<ModList> {
+    const mods = [...state.mods];
+    return {
+      mods,
+      modsRoot: "C:\\demo\\aurora-notes\\.chaos\\mods",
+      circuit: { ...state.modCircuit },
+      gitAvailable: true,
+      signature: mods.map((m) => `${m.id}:${m.hash}:${m.enabled}`).join("|"),
+    };
+  },
+  async modRead(id: string): Promise<ModInfo> {
+    const m = state.mods.find((x) => x.id === id);
+    if (!m) throw new Error(`Mod 不存在：${id}`);
+    return m;
+  },
+  async modValidate(code: string): Promise<ModValidation> {
+    const issues: ModValidation["issues"] = [];
+    const events: string[] = [];
+    const allowed = ["prompt.before", "tool.before", "tool.after", "permission.request", "ui.render"];
+    if (!code.trim()) issues.push({ severity: "error", rule: "empty", message: "Mod 代码不能为空。", line: null, column: null });
+    if (/\beval\s*\(/.test(code)) issues.push({ severity: "error", rule: "no-eval", message: "禁止使用 eval()：动态执行代码会绕过安全边界。", line: null, column: null });
+    if (/new\s+Function\s*\(/.test(code)) issues.push({ severity: "error", rule: "no-function-constructor", message: "禁止使用 Function 构造函数动态生成代码。", line: null, column: null });
+    if (/\bimport\s*\(/.test(code)) issues.push({ severity: "error", rule: "no-dynamic-import", message: "禁止使用动态 import() 加载外部模块。", line: null, column: null });
+    if (!/export\s+(async\s+)?function\s+register\b/.test(code)) issues.push({ severity: "error", rule: "missing-register", message: "缺少导出：必须导出 register(on, options) 函数。", line: null, column: null });
+    const evRe = /on\(\s*["']([^"']+)["']/g;
+    for (const m of code.matchAll(evRe)) {
+      if (!allowed.includes(m[1])) issues.push({ severity: "error", rule: "unknown-event", message: `未知事件 "${m[1]}"`, line: null, column: null });
+      else if (!events.includes(m[1])) events.push(m[1]);
+    }
+    return {
+      ok: !issues.some((i) => i.severity === "error"),
+      issues,
+      events,
+      exportsRegister: /export\s+(async\s+)?function\s+register\b/.test(code),
+      hash: String(code.length),
+    };
+  },
+  async modSave(args: { id: string; description?: string; code: string; enabled?: boolean; source?: string }): Promise<ModInfo> {
+    const v = await this.modValidate(args.code);
+    if (!v.ok) throw new Error("Mod 静态校验未通过：" + v.issues.map((i) => i.message).join("；"));
+    if (state.modCircuit.frozen && args.source !== "user") throw new Error("自修改功能已熔断（连续 3 次失败），请在 设置 → Mods → 自修改 中手动重置后再试。");
+    const existing = state.mods.find((m) => m.id === args.id);
+    const info: ModInfo = {
+      id: args.id,
+      name: existing?.name || args.id,
+      description: args.description || existing?.description || "自定义 Mod",
+      version: "1.0.0",
+      dir: `C:\\demo\\aurora-notes\\.chaos\\mods\\${args.id}`,
+      entry: "hooks/register.ts",
+      code: args.code,
+      enabled: args.enabled ?? existing?.enabled ?? true,
+      installedAt: existing?.installedAt || now(),
+      updatedAt: now(),
+      hash: v.hash,
+      signature: `sig:${args.id}:${v.hash}`,
+      source: args.source || "user",
+      error: null,
+    };
+    const idx = state.mods.findIndex((m) => m.id === args.id);
+    if (idx >= 0) state.mods[idx] = info;
+    else state.mods.push(info);
+    state.modHistory.unshift({ hash: uid(), short: uid().slice(0, 7), at: now(), subject: `mod(${args.id}): save` });
+    state.modLogs.push({ at: now(), level: "info", modId: args.id, event: existing ? "mod.update" : "mod.create", message: `${existing ? "更新" : "新建"} Mod（${args.code.length} 字节）` });
+    return info;
+  },
+  async modDelete(id: string): Promise<void> {
+    state.mods = state.mods.filter((m) => m.id !== id);
+    state.modHistory.unshift({ hash: uid(), short: uid().slice(0, 7), at: now(), subject: `mod(${id}): delete` });
+  },
+  async modSetEnabled(id: string, enabled: boolean): Promise<ModInfo> {
+    const m = state.mods.find((x) => x.id === id);
+    if (!m) throw new Error(`Mod 不存在：${id}`);
+    m.enabled = enabled;
+    state.modLogs.push({ at: now(), level: "info", modId: id, event: "mod.toggle", message: enabled ? "启用 Mod" : "禁用 Mod" });
+    return m;
+  },
+  async modRecordFailure(args: { origin?: string; stage?: string; error: string }): Promise<ModCircuitState> {
+    state.modCircuit.consecutiveFailures += 1;
+    state.modCircuit.lastError = args.error;
+    if (state.modCircuit.consecutiveFailures >= state.modCircuit.threshold) {
+      state.modCircuit.frozen = true;
+      state.modCircuit.frozenAt = now();
+    }
+    state.modLogs.push({ at: now(), level: state.modCircuit.frozen ? "error" : "warn", modId: args.origin || null, event: "selfmodify.failure", message: `${args.origin || "unknown"}/${args.stage || "unknown"} 失败（连续 ${state.modCircuit.consecutiveFailures} 次）：${args.error}` });
+    return { ...state.modCircuit };
+  },
+  async modRecordSuccess(): Promise<ModCircuitState> {
+    state.modCircuit.consecutiveFailures = 0;
+    state.modCircuit.lastError = null;
+    return { ...state.modCircuit };
+  },
+  async modResetCircuit(): Promise<ModCircuitState> {
+    state.modCircuit = { consecutiveFailures: 0, frozen: false, frozenAt: null, lastError: null, threshold: 3 };
+    state.modLogs.push({ at: now(), level: "info", modId: null, event: "selfmodify.reset", message: "用户手动重置自修改熔断状态" });
+    return { ...state.modCircuit };
+  },
+  async modLog(args: { level?: string; modId?: string; event: string; message: string }): Promise<void> {
+    state.modLogs.push({ at: now(), level: args.level || "info", modId: args.modId || null, event: args.event, message: args.message });
+  },
+  async modLogs(args: { limit?: number; id?: string } = {}): Promise<ModLogEntry[]> {
+    const list = args.id ? state.modLogs.filter((l) => l.modId === args.id) : state.modLogs;
+    return list.slice(-(args.limit || 200));
+  },
+  async modHistory(): Promise<ModHistoryResult> {
+    const entries = [...state.modHistory];
+    return { entries, canUndo: !!entries[0] && entries[0].subject.startsWith("mod("), gitAvailable: true };
+  },
+  async modRollback(commit?: string): Promise<string> {
+    const entry = commit ? state.modHistory.find((h) => h.hash === commit) : state.modHistory[0];
+    if (!entry || !entry.subject.startsWith("mod(")) throw new Error("没有可回滚的 Mod 变更（最近一次提交不是 Mod 保存）。");
+    state.modHistory.unshift({ hash: uid(), short: uid().slice(0, 7), at: now(), subject: `Revert "${entry.subject}"` });
+    state.modLogs.push({ at: now(), level: "info", modId: null, event: "mod.rollback", message: `回滚提交 ${entry.short}` });
+    return `已回滚最近一次 Mod 变更。`;
+  },
+  async kernelVerify(): Promise<KernelStatus> {
+    return {
+      ok: true,
+      checked: 12,
+      tampered: [],
+      manifestPresent: true,
+      appRoot: "D:\\project\\chaos-x-code",
+      checkedAt: now(),
+      detail: "已校验 12 个不可变内核文件，SHA-256 全部一致。（预览模式模拟）",
+    };
   },
   async todoList(): Promise<Todo[]> {
     return [...state.todos];
@@ -803,22 +1034,28 @@ export const mockApi = {
     return 0;
   },
   async appInfo(): Promise<{ version: string; platform: string; chaosRoot: string }> {
-    return { version: "0.1.4", platform: "windows-x64", chaosRoot: "C:\\Users\\Andy\\.chaos" };
+    return { version: "0.1.5", platform: "windows-x64", chaosRoot: "C:\\Users\\Andy\\.chaos" };
   },
   async updateCheck(): Promise<UpdateInfo> {
     return {
-      currentVersion: "0.1.4",
-      latestVersion: "0.1.4",
+      currentVersion: "0.1.5",
+      latestVersion: "0.1.5",
       hasUpdate: false,
-      releaseName: "Chaos X Code v0.1.4",
-      releaseTag: "v0.1.4",
-      releaseNotes: "（预览模式）更新检查通过 Rust 后端请求 GitHub Releases API。",
-      releaseUrl: "https://github.com/HHH201416/chaos-x-code/releases/tag/v0.1.4",
+      releaseName: "Chaos X Code v0.1.5",
+      releaseTag: "v0.1.5",
+      releaseNotes: "（预览模式）应用内一键更新：检查 latest.json → 后台下载 → 校验签名与 SHA-256 → 静默安装 → 自动重启。",
+      releaseUrl: "https://github.com/HHH201416/chaos-x-code/releases/tag/v0.1.5",
       publishedAt: new Date().toISOString(),
       assets: [],
       checkedAt: new Date().toISOString(),
       repoUrl: "https://github.com/HHH201416/chaos-x-code",
     };
+  },
+  async updateDownload(): Promise<UpdateDownloadResult> {
+    return { version: "0.1.5", size: 0, verified: true };
+  },
+  async updateRelaunch(): Promise<void> {
+    /* preview mode: no-op */
   },
   async updateOpen(_url: string): Promise<void> {
     /* preview mode: no-op */

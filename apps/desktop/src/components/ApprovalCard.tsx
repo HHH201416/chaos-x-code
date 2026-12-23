@@ -5,8 +5,10 @@ import {
   FileCode2,
   FilePenLine,
   PencilLine,
+  Puzzle,
   ShieldAlert,
   SquareTerminal,
+  Trash2,
   X,
 } from "lucide-react";
 import type { Approval } from "../services/types";
@@ -16,6 +18,9 @@ import { formatTime } from "../services/format";
 const KIND_META: Record<Approval["kind"], { label: string; icon: typeof FilePenLine }> = {
   write_file: { label: "写入文件", icon: FilePenLine },
   apply_patch: { label: "修改文件", icon: FileCode2 },
+  multi_edit: { label: "批量修改", icon: FileCode2 },
+  delete_file: { label: "删除文件", icon: Trash2 },
+  write_mod: { label: "安装 Mod", icon: Puzzle },
   run_command: { label: "运行命令", icon: SquareTerminal },
 };
 

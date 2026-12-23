@@ -8,14 +8,22 @@ import {
   FileCode2,
   FilePenLine,
   FileText,
+  FolderSearch,
   FolderTree,
+  GitCommit,
   GitCompareArrows,
   GitPullRequestArrow,
+  Globe,
+  History,
+  Image as ImageIcon,
+  ListChecks,
   Loader2,
+  Puzzle,
   RotateCcw,
   Search,
   ShieldAlert,
   SquareTerminal,
+  Trash2,
   Wrench,
   XCircle,
 } from "lucide-react";
@@ -25,15 +33,30 @@ import { useApp } from "../stores/useApp";
 
 const TOOL_ICONS: Record<string, typeof FileText> = {
   read_file: FileText,
+  read: FileText,
   list_files: FolderTree,
+  list_dir: FolderTree,
   search_code: Search,
+  grep: Search,
+  glob: FolderSearch,
+  view_image: ImageIcon,
+  fetch_url: Globe,
+  web_fetch: Globe,
   write_file: FilePenLine,
   apply_patch: FilePenLine,
+  edit_file: FilePenLine,
+  multi_edit: FilePenLine,
+  delete_file: Trash2,
   run_command: SquareTerminal,
+  shell: SquareTerminal,
   git_status: GitPullRequestArrow,
   git_diff: GitCompareArrows,
+  git_log: History,
+  git_show: GitCommit,
+  update_plan: ListChecks,
+  todo_write: ListChecks,
   rollback: RotateCcw,
-  read: FileText,
+  write_mod: Puzzle,
 };
 
 const STATUS_META: Record<ToolCallStatus, { label: string; icon: typeof Clock3; spin?: boolean }> = {
@@ -62,12 +85,20 @@ export function ToolCallCard(props: {
   const st = STATUS_META[props.status] || STATUS_META.pending;
   const StIcon = st.icon;
   const label = TOOL_LABELS[props.name]?.label || props.name;
-  const target =
-    (props.args.path as string) ||
-    (props.args.command as string) ||
-    (props.args.query as string) ||
-    (props.args.checkpoint_id as string) ||
-    "";
+  const isWriteMod = props.name === "write_mod";
+  const target = isWriteMod
+    ? `${String(props.args.id || "mod")}${props.args.description ? ` · ${String(props.args.description)}` : ""}（${String(props.args.code || "").length} 字节）`
+    : (props.args.path as string) ||
+      (props.args.file_path as string) ||
+      (props.args.command as string) ||
+      (props.args.pattern as string) ||
+      (props.args.query as string) ||
+      (props.args.url as string) ||
+      (props.args.rev as string) ||
+      (props.args.checkpoint_id as string) ||
+      (Array.isArray(props.args.edits) ? `${props.args.edits.length} 处修改` : "") ||
+      (props.args.plan ? `${(props.args.plan as unknown[]).length} 个步骤` : "") ||
+      "";
   const summary = target || (props.error ? String(props.error).slice(0, 80) : "点击展开参数与结果");
 
   const resultText = props.result ? (props.result.length > 6000 ? props.result.slice(0, 6000) + "\n…（已截断）" : props.result) : "";
@@ -81,7 +112,7 @@ export function ToolCallCard(props: {
         <span className="tool-card-summary min-w-0 flex-1 truncate font-mono" title={summary}>
           {summary}
         </span>
-        {props.approvalId && (props.name === "write_file" || props.name === "apply_patch") && (
+        {props.approvalId && (props.name === "write_file" || props.name === "apply_patch" || props.name === "edit_file" || props.name === "multi_edit" || props.name === "delete_file" || props.name === "write_mod") && (
           <span
             role="button"
             tabIndex={0}

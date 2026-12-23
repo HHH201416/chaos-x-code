@@ -1,7 +1,7 @@
 // Shared domain types for Chaos X Code. Keep in sync with src-tauri/src/models.rs
 
 export type ProviderId = "deepseek" | "codex" | "dsh" | "workbuddy";
-export type ApprovalMode = "approval" | "read-only" | "auto";
+export type ApprovalMode = "approval" | "read-only" | "auto" | "full";
 export type ChatMode = "ask" | "build" | "plan" | "goal";
 export type WorkbenchTab = "files" | "diff" | "terminal" | "todos" | "settings" | "preview";
 
@@ -179,7 +179,7 @@ export interface ChatDone {
   finishReason: string | null;
 }
 
-export type ApprovalKind = "write_file" | "apply_patch" | "run_command";
+export type ApprovalKind = "write_file" | "apply_patch" | "run_command" | "multi_edit" | "delete_file" | "write_mod";
 export type ApprovalDecision = "approved" | "rejected" | "modified";
 
 export interface Approval {
@@ -288,6 +288,10 @@ export interface AppSettings {
   lastWorkspaceId: string | null;
   workbuddyConsent: boolean;
   networkHealthCheck: boolean;
+  /** v0.1.5: full access — Build/Goal runs writes & commands without any approval. */
+  fullAccess: boolean;
+  /** v0.1.5: self-modification (write_mod) auto-apply without confirmation. */
+  selfModifyAutoApply: boolean;
 }
 
 export interface ProviderPatch {
@@ -332,12 +336,18 @@ export interface UpdateAsset {
 }
 
 export interface UpdateProgress {
-  stage: "checking" | "downloading" | "verifying" | "installing" | "error";
+  stage: "checking" | "downloading" | "verifying" | "downloaded" | "installing" | "relaunching" | "error";
   version: string;
   downloaded: number;
   total: number;
   percent: number;
   message: string;
+}
+
+export interface UpdateDownloadResult {
+  version: string;
+  size: number;
+  verified: boolean;
 }
 
 export interface UpdateInfo {
@@ -424,4 +434,98 @@ export interface SyncResult {
   ok: boolean;
   message: string;
   state: SyncState;
+}
+
+// ---------- v0.1.5: plan, Mods runtime & immutable kernel lock ----------
+
+export interface PlanStep {
+  step: string;
+  status: "pending" | "in_progress" | "completed" | string;
+}
+
+export interface ModValidationIssue {
+  severity: "error" | "warning" | string;
+  rule: string;
+  message: string;
+  line: number | null;
+  column: number | null;
+}
+
+export interface ModValidation {
+  ok: boolean;
+  issues: ModValidationIssue[];
+  events: string[];
+  exportsRegister: boolean;
+  hash: string;
+}
+
+export interface ModInfo {
+  id: string;
+  name: string;
+  description: string;
+  version: string;
+  dir: string;
+  entry: string;
+  code: string;
+  enabled: boolean;
+  installedAt: string;
+  updatedAt: string;
+  hash: string;
+  signature: string;
+  source: string;
+  error: string | null;
+}
+
+export interface ModCircuitState {
+  consecutiveFailures: number;
+  frozen: boolean;
+  frozenAt: string | null;
+  lastError: string | null;
+  threshold: number;
+}
+
+export interface ModList {
+  mods: ModInfo[];
+  modsRoot: string;
+  circuit: ModCircuitState;
+  gitAvailable: boolean;
+  signature: string;
+}
+
+export interface ModHistoryEntry {
+  hash: string;
+  short: string;
+  at: string;
+  subject: string;
+}
+
+export interface ModHistoryResult {
+  entries: ModHistoryEntry[];
+  canUndo: boolean;
+  gitAvailable: boolean;
+}
+
+export interface ModLogEntry {
+  at: string;
+  level: string;
+  modId: string | null;
+  event: string;
+  message: string;
+}
+
+export interface KernelTamper {
+  path: string;
+  expected: string;
+  actual: string;
+  reason: string;
+}
+
+export interface KernelStatus {
+  ok: boolean;
+  checked: number;
+  tampered: KernelTamper[];
+  manifestPresent: boolean;
+  appRoot: string | null;
+  checkedAt: string;
+  detail: string;
 }

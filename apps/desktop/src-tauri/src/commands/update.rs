@@ -1,36 +1,43 @@
-//! GitHub Releases based update checker and silent self-updater.
+//! One-click, fully in-app update flow built on the official Tauri 2 updater
+//! plugin (same model as AXIS):
 //!
-//! The public repository (not the dev source) is the single source of truth for
-//! releases: `GET /repos/{owner}/{repo}/releases/latest`. No credentials are
-//! required, and no local data is ever sent to GitHub.
+//!   1. `update_check` reads the release manifest `latest.json` from the
+//!      configured endpoint (`releases/latest/download/latest.json`) and
+//!      compares versions using the plugin's semver comparator.
+//!   2. `update_download` streams the NSIS installer in the background while
+//!      emitting `update://progress` events (percent / bytes / stage). The
+//!      plugin verifies the minisign signature of the downloaded bytes and
+//!      checks that the signature is bound to the announced version.
+//!   3. `update_install` re-verifies the cached bytes, emits the installing
+//!      stage and launches the installer silently (`/S /UPDATE /R`). The NSIS
+//!      script installs without any wizard and relaunches the new build; the
+//!      old process exits inside the plugin.
+//!   4. `update_relaunch` is a fallback `app.restart()`.
 //!
-//! Self-update flow:
-//!   1. `update_check` asks GitHub for the latest release and compares versions.
-//!   2. `update_install` downloads `ChaosXCode_Setup_v*.exe` into
-//!      `%LOCALAPPDATA%\ChaosXCode\updates`, verifies its SHA-256 against the
-//!      release's `SHA256SUMS.txt`, then spawns a hidden PowerShell helper.
-//!   3. The helper shows a centered in-place overlay ("Chaos X Code 正在安装更新，
-//!      请稍后" / 新版本 vX), waits for this process to exit, runs the installer
-//!      silently (`/S`, no wizard window), then launches the new build. The
-//!      installer package never opens a visible installer window.
+//! The signing private key never ships with the app — only the public key in
+//! `tauri.conf.json` (`plugins.updater.pubkey`).
 
-use std::fs::{self, File};
-use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use futures_util::StreamExt;
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Emitter};
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, State};
+use tauri_plugin_updater::{Update, UpdaterExt};
 
-const GITHUB_OWNER: &str = "HHH201416";
-const GITHUB_REPO: &str = "chaos-x-code";
+const REPO_OWNER: &str = "HHH201416";
+const REPO_NAME: &str = "chaos-x-code";
 const RELEASES_PAGE: &str = "https://github.com/HHH201416/chaos-x-code/releases";
-const ALLOWED_URL_PREFIX: &str = "https://github.com/HHH201416/chaos-x-code";
-const MAX_INSTALLER_BYTES: u64 = 180 * 1024 * 1024;
-const MAX_SUMS_BYTES: u64 = 256 * 1024;
+
+#[derive(Default)]
+pub struct UpdaterState {
+    inner: Mutex<PendingUpdate>,
+}
+
+#[derive(Default)]
+struct PendingUpdate {
+    version: Option<String>,
+    bytes: Option<Vec<u8>>,
+}
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -67,93 +74,17 @@ pub struct UpdateProgress {
     pub message: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateDownloadResult {
+    pub version: String,
+    pub size: u64,
+    pub verified: bool,
+}
+
+#[derive(serde::Deserialize)]
 pub struct UpdateOpenArgs {
     pub url: String,
-}
-
-#[derive(Deserialize)]
-struct GitHubRelease {
-    tag_name: Option<String>,
-    name: Option<String>,
-    body: Option<String>,
-    html_url: Option<String>,
-    published_at: Option<String>,
-    #[serde(default)]
-    assets: Vec<GitHubAsset>,
-}
-
-#[derive(Deserialize)]
-struct GitHubAsset {
-    name: Option<String>,
-    size: Option<u64>,
-    browser_download_url: Option<String>,
-}
-
-/// Parse a semver-ish tag (`v0.1.1`, `0.1.1-beta.1`) into numeric components.
-fn version_parts(v: &str) -> Vec<u64> {
-    let core = v
-        .trim()
-        .trim_start_matches(['v', 'V'])
-        .split(['-', '+'])
-        .next()
-        .unwrap_or("");
-    core.split('.')
-        .map(|p| {
-            p.chars()
-                .take_while(|c| c.is_ascii_digit())
-                .collect::<String>()
-                .parse::<u64>()
-                .unwrap_or(0)
-        })
-        .collect()
-}
-
-/// True when `latest` is strictly newer than `current`.
-fn is_newer(latest: &str, current: &str) -> bool {
-    let a = version_parts(latest);
-    let b = version_parts(current);
-    let len = a.len().max(b.len());
-    for i in 0..len {
-        let x = a.get(i).copied().unwrap_or(0);
-        let y = b.get(i).copied().unwrap_or(0);
-        if x != y {
-            return x > y;
-        }
-    }
-    // Same numeric core: treat a plain release as newer than a pre-release of it.
-    let pre_a = latest.contains('-');
-    let pre_b = current.contains('-');
-    pre_b && !pre_a
-}
-
-fn api_url() -> String {
-    // Optional override for tests / private mirrors. Only http(s) allowed.
-    if let Ok(custom) = std::env::var("CHAOS_UPDATE_API_URL") {
-        let custom = custom.trim().to_string();
-        if custom.starts_with("https://")
-            || custom.starts_with("http://127.0.0.1")
-            || custom.starts_with("http://localhost")
-        {
-            return custom;
-        }
-    }
-    format!(
-        "https://api.github.com/repos/{}/{}/releases/latest",
-        GITHUB_OWNER, GITHUB_REPO
-    )
-}
-
-fn friendly_error(e: &reqwest::Error) -> String {
-    if e.is_timeout() {
-        "连接 GitHub 超时，请检查网络或代理设置后重试".to_string()
-    } else if e.is_connect() {
-        "无法连接 GitHub（api.github.com），请检查网络或代理设置".to_string()
-    } else if e.is_decode() {
-        "GitHub 返回了无法解析的数据，请稍后重试".to_string()
-    } else {
-        format!("检查更新失败：{}", e)
-    }
 }
 
 fn emit_progress(
@@ -178,98 +109,311 @@ fn emit_progress(
     );
 }
 
-async fn fetch_latest(client: &reqwest::Client) -> Result<UpdateInfo, String> {
-    let current_version = env!("CARGO_PKG_VERSION").to_string();
-    let resp = client
-        .get(api_url())
-        .header("Accept", "application/vnd.github+json")
-        .header("X-GitHub-Api-Version", "2022-11-28")
-        .send()
-        .await
-        .map_err(|e| friendly_error(&e))?;
-
-    let status = resp.status();
-    if status.as_u16() == 404 {
-        return Err("GitHub 仓库尚未发布任何 Release".to_string());
-    }
-    if status.as_u16() == 403 || status.as_u16() == 429 {
-        return Err("GitHub API 请求过于频繁，请稍后再试".to_string());
-    }
-    if !status.is_success() {
-        return Err(format!("GitHub API 返回 HTTP {}", status.as_u16()));
-    }
-
-    let release: GitHubRelease = resp.json().await.map_err(|e| friendly_error(&e))?;
-    let tag = release
-        .tag_name
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("")
-        .to_string();
-    if tag.is_empty() {
-        return Err("GitHub Release 缺少版本标签".to_string());
-    }
-    let latest_version = tag.trim_start_matches(['v', 'V']).to_string();
-    let has_update = is_newer(&latest_version, &current_version);
-
-    let release_url = release
-        .html_url
-        .as_deref()
-        .map(str::trim)
-        .filter(|u| u.starts_with(ALLOWED_URL_PREFIX))
-        .map(str::to_string)
-        .unwrap_or_else(|| format!("{}/tag/{}", RELEASES_PAGE, tag));
-
-    let assets = release
-        .assets
-        .into_iter()
-        .filter_map(|a| {
-            let name = a.name?;
-            let url = a.browser_download_url?;
-            if !url.starts_with(ALLOWED_URL_PREFIX) {
-                return None;
+/// Translate updater plugin errors into clear, actionable Chinese messages.
+fn friendly_updater_error(err: &tauri_plugin_updater::Error) -> String {
+    use tauri_plugin_updater::Error as E;
+    match err {
+        E::EmptyEndpoints => "更新配置缺少更新地址（endpoints），无法检查更新".to_string(),
+        E::ReleaseNotFound => "未找到更新清单（latest.json），请稍后重试".to_string(),
+        E::TargetNotFound(t) => format!("更新清单中没有适用于当前平台的安装包（{}）", t),
+        E::TargetsNotFound(list) => format!(
+            "更新清单中没有适用于 Windows x64 的安装包（候选：{}）",
+            list.join(", ")
+        ),
+        E::Reqwest(e) => {
+            if e.is_timeout() {
+                "连接更新服务器超时，请检查网络或代理后重试".to_string()
+            } else if e.is_connect() {
+                "无法连接更新服务器（GitHub Releases），请检查网络或代理后重试".to_string()
+            } else {
+                format!("请求更新服务器失败：{}", e)
             }
-            Some(UpdateAsset {
-                name,
-                size: a.size.unwrap_or(0),
-                download_url: url,
-            })
-        })
-        .collect();
+        }
+        E::Network(msg) => {
+            if msg.to_ascii_lowercase().contains("status") {
+                format!("下载安装包失败（{}），请稍后重试", msg)
+            } else {
+                format!("下载安装包中断：{}", msg)
+            }
+        }
+        E::Minisign(_) | E::Base64(_) | E::SignatureUtf8(_) => {
+            "更新签名校验失败：安装包与官方签名不匹配，已停止安装".to_string()
+        }
+        E::SignedVersionMismatch { signed, announced } => format!(
+            "更新签名版本不匹配（签名 v{}，清单 v{}），已停止安装",
+            signed, announced
+        ),
+        E::InsecureTransportProtocol => "更新地址必须使用 HTTPS，已拒绝不安全的更新源".to_string(),
+        E::UnsupportedOs | E::UnsupportedArch => "当前系统或架构不支持应用内更新".to_string(),
+        E::Io(e) => format!("读写更新文件失败（可能权限不足或被占用）：{}", e),
+        other => format!("更新失败：{}", other),
+    }
+}
 
-    Ok(UpdateInfo {
-        current_version,
-        latest_version,
-        has_update,
-        release_name: release.name.filter(|s| !s.trim().is_empty()),
-        release_tag: tag,
-        release_notes: release.body.unwrap_or_default(),
-        release_url,
-        published_at: release.published_at,
-        assets,
-        checked_at: crate::db::now_iso(),
-        repo_url: format!("https://github.com/{}/{}", GITHUB_OWNER, GITHUB_REPO),
+fn build_info(app: &AppHandle, update: Option<Update>) -> UpdateInfo {
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    let checked_at = crate::db::now_iso();
+    match update {
+        Some(u) => {
+            let version = u.version.clone();
+            let asset_name = format!("ChaosXCode_Setup_v{}.exe", version);
+            let published = u
+                .raw_json
+                .get("pub_date")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+                .or_else(|| u.date.map(|d| d.to_string()));
+            let _ = app;
+            UpdateInfo {
+                current_version: current,
+                latest_version: version.clone(),
+                has_update: true,
+                release_name: Some(format!("Chaos X Code v{}", version)),
+                release_tag: format!("v{}", version),
+                release_notes: u.body.clone().unwrap_or_default(),
+                release_url: format!("{}/tag/v{}", RELEASES_PAGE, version),
+                published_at: published,
+                assets: vec![UpdateAsset {
+                    name: asset_name,
+                    size: 0,
+                    download_url: u.download_url.to_string(),
+                }],
+                checked_at,
+                repo_url: format!("https://github.com/{}/{}", REPO_OWNER, REPO_NAME),
+            }
+        }
+        None => UpdateInfo {
+            current_version: current.clone(),
+            latest_version: current.clone(),
+            has_update: false,
+            release_name: Some(format!("Chaos X Code v{}", current)),
+            release_tag: format!("v{}", current),
+            release_notes: String::new(),
+            release_url: format!("{}/tag/v{}", RELEASES_PAGE, current),
+            published_at: None,
+            assets: Vec::new(),
+            checked_at,
+            repo_url: format!("https://github.com/{}/{}", REPO_OWNER, REPO_NAME),
+        },
+    }
+}
+
+async fn fetch_update(app: &AppHandle) -> Result<Option<Update>, String> {
+    let updater = app.updater().map_err(|e| friendly_updater_error(&e))?;
+    updater.check().await.map_err(|e| friendly_updater_error(&e))
+}
+
+/// Step 1 — check `latest.json` and compare versions.
+#[tauri::command]
+pub async fn update_check(app: AppHandle) -> Result<UpdateInfo, String> {
+    let update = fetch_update(&app).await?;
+    Ok(build_info(&app, update))
+}
+
+/// Step 2 — download the installer in-app, emitting progress, then verify the
+/// signature and signed version. The verified bytes are cached for step 3.
+#[tauri::command]
+pub async fn update_download(
+    app: AppHandle,
+    state: State<'_, UpdaterState>,
+) -> Result<UpdateDownloadResult, String> {
+    emit_progress(&app, "checking", "", 0, 0, 0.0, "正在获取最新版本信息…");
+    let update = match fetch_update(&app).await {
+        Ok(Some(u)) => u,
+        Ok(None) => {
+            let msg = "当前已是最新版本，无需下载更新".to_string();
+            emit_progress(&app, "error", "", 0, 0, 0.0, &msg);
+            return Err(msg);
+        }
+        Err(e) => {
+            emit_progress(&app, "error", "", 0, 0, 0.0, &e);
+            return Err(e);
+        }
+    };
+    let version = update.version.clone();
+    emit_progress(&app, "downloading", &version, 0, 0, 0.0, "正在后台下载安装包…");
+
+    let app_cb = app.clone();
+    let ver_cb = version.clone();
+    let mut downloaded: u64 = 0;
+    let mut last_emit = Instant::now() - Duration::from_secs(1);
+    let mut last_percent: i64 = -1;
+    let app_done = app.clone();
+    let ver_done = version.clone();
+
+    let bytes = update
+        .download(
+            move |chunk_len, content_len| {
+                downloaded += chunk_len as u64;
+                let total = content_len.unwrap_or(0);
+                let percent = if total > 0 {
+                    (downloaded as f64 / total as f64 * 100.0).min(100.0)
+                } else {
+                    0.0
+                };
+                let pct_int = percent as i64;
+                if last_emit.elapsed() >= Duration::from_millis(90)
+                    || pct_int != last_percent
+                    || total == 0
+                {
+                    last_emit = Instant::now();
+                    last_percent = pct_int;
+                    emit_progress(
+                        &app_cb,
+                        "downloading",
+                        &ver_cb,
+                        downloaded,
+                        total,
+                        percent,
+                        "正在后台下载安装包…",
+                    );
+                }
+            },
+            move || {
+                emit_progress(
+                    &app_done,
+                    "verifying",
+                    &ver_done,
+                    downloaded,
+                    downloaded,
+                    100.0,
+                    "下载完成，正在校验签名与 SHA-256…",
+                );
+            },
+        )
+        .await
+        .map_err(|e| {
+            let msg = friendly_updater_error(&e);
+            emit_progress(&app, "error", &version, downloaded, 0, 0.0, &msg);
+            msg
+        })?;
+
+    let size = bytes.len() as u64;
+    {
+        let mut guard = state
+            .inner
+            .lock()
+            .map_err(|_| "更新状态已损坏，请重启应用".to_string())?;
+        guard.version = Some(version.clone());
+        guard.bytes = Some(bytes);
+    }
+    emit_progress(
+        &app,
+        "downloaded",
+        &version,
+        size,
+        size,
+        100.0,
+        "签名与完整性校验通过，等待安装",
+    );
+    Ok(UpdateDownloadResult {
+        version,
+        size,
+        verified: true,
     })
 }
 
-/// Check the latest GitHub Release and compare it with this build's version.
+/// Step 3 — verify the cached bytes once more and hand off to the silent NSIS
+/// installer. On Windows the plugin launches the installer and exits this
+/// process; the installer relaunches the freshly installed build.
 #[tauri::command]
-pub async fn update_check() -> Result<UpdateInfo, String> {
-    let client = reqwest::Client::builder()
-        .user_agent(format!("ChaosXCode/{}", env!("CARGO_PKG_VERSION")))
-        .timeout(Duration::from_secs(15))
-        .build()
-        .map_err(|e| format!("初始化网络客户端失败：{}", e))?;
-    fetch_latest(&client).await
+pub async fn update_install(
+    app: AppHandle,
+    state: State<'_, UpdaterState>,
+) -> Result<(), String> {
+    let (version, bytes) = {
+        let guard = state
+            .inner
+            .lock()
+            .map_err(|_| "更新状态已损坏，请重启应用".to_string())?;
+        match (&guard.version, &guard.bytes) {
+            (Some(v), Some(b)) => (v.clone(), b.clone()),
+            _ => {
+                let msg = "尚未下载更新安装包，请先点击检查更新并下载".to_string();
+                emit_progress(&app, "error", "", 0, 0, 0.0, &msg);
+                return Err(msg);
+            }
+        }
+    };
+
+    emit_progress(
+        &app,
+        "installing",
+        &version,
+        bytes.len() as u64,
+        bytes.len() as u64,
+        100.0,
+        "正在后台静默安装更新，完成后将自动重启…",
+    );
+
+    let update = match fetch_update(&app).await {
+        Ok(Some(u)) => u,
+        Ok(None) => {
+            let msg = "当前已是最新版本，无需安装更新".to_string();
+            emit_progress(&app, "error", &version, 0, 0, 0.0, &msg);
+            return Err(msg);
+        }
+        Err(e) => {
+            emit_progress(&app, "error", &version, 0, 0, 0.0, &e);
+            return Err(e);
+        }
+    };
+    if update.version != version {
+        let msg = format!(
+            "更新版本已变化（已下载 v{}，最新为 v{}），请重新检查更新",
+            version, update.version
+        );
+        emit_progress(&app, "error", &version, 0, 0, 0.0, &msg);
+        return Err(msg);
+    }
+
+    // Defensive re-verification before executing anything: minisign signature +
+    // signed-version binding. Never install bytes that fail verification.
+    if let Err(e) = update.verify(&bytes) {
+        let msg = friendly_updater_error(&e);
+        emit_progress(&app, "error", &version, 0, 0, 0.0, &msg);
+        return Err(msg);
+    }
+
+    // Let the renderer paint the "正在安装更新…" state before handing off.
+    tokio::time::sleep(Duration::from_millis(450)).await;
+
+    match update.install(&bytes) {
+        Ok(()) => {
+            // Non-Windows platforms return here; the caller then invokes relaunch.
+            emit_progress(
+                &app,
+                "relaunching",
+                &version,
+                bytes.len() as u64,
+                bytes.len() as u64,
+                100.0,
+                "安装完成，正在重启应用…",
+            );
+            Ok(())
+        }
+        Err(e) => {
+            let msg = friendly_updater_error(&e);
+            emit_progress(&app, "error", &version, 0, 0, 0.0, &msg);
+            Err(msg)
+        }
+    }
 }
 
-/// Open a Chaos X Code GitHub page in the user's default browser.
-/// Only URLs under the project's GitHub namespace are accepted.
+/// Step 4 — fallback relaunch (the Windows NSIS installer relaunches itself
+/// via `/R`; this is used if installation returned without exiting).
+#[tauri::command]
+pub fn update_relaunch(app: AppHandle) -> Result<(), String> {
+    app.restart();
+}
+
+/// Open a Chaos X Code GitHub page in the user's default browser (secondary
+/// "view on GitHub" link only; updates never require leaving the app).
 #[tauri::command]
 pub fn update_open(args: UpdateOpenArgs) -> Result<(), String> {
     let url = args.url.trim().to_string();
-    if !url.starts_with(ALLOWED_URL_PREFIX) {
+    let allowed = format!("https://github.com/{}/{}", REPO_OWNER, REPO_NAME);
+    if !url.starts_with(&allowed) {
         return Err("仅允许打开 Chaos X Code 的 GitHub 页面".to_string());
     }
     if url.len() > 512 || url.chars().any(|c| c.is_control() || c.is_whitespace()) {
@@ -278,21 +422,21 @@ pub fn update_open(args: UpdateOpenArgs) -> Result<(), String> {
 
     #[cfg(target_os = "windows")]
     {
-        Command::new("rundll32.exe")
+        std::process::Command::new("rundll32.exe")
             .args(["url.dll,FileProtocolHandler", &url])
             .spawn()
             .map_err(|e| format!("无法打开浏览器：{}", e))?;
     }
     #[cfg(target_os = "macos")]
     {
-        Command::new("open")
+        std::process::Command::new("open")
             .arg(&url)
             .spawn()
             .map_err(|e| format!("无法打开浏览器：{}", e))?;
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        Command::new("xdg-open")
+        std::process::Command::new("xdg-open")
             .arg(&url)
             .spawn()
             .map_err(|e| format!("无法打开浏览器：{}", e))?;
@@ -300,589 +444,15 @@ pub fn update_open(args: UpdateOpenArgs) -> Result<(), String> {
     Ok(())
 }
 
-fn updates_dir() -> Result<PathBuf, String> {
-    let base = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    Ok(base.join("ChaosXCode").join("updates"))
-}
-
-fn sanitize_file_name(name: &str) -> String {
-    let base = Path::new(name)
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("ChaosXCode_Setup.exe");
-    let cleaned: String = base
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
-        .collect();
-    if cleaned.to_ascii_lowercase().ends_with(".exe") && cleaned.len() > 4 {
-        cleaned
-    } else {
-        "ChaosXCode_Setup.exe".to_string()
-    }
-}
-
-fn parse_sums(text: &str, file_name: &str) -> Option<String> {
-    for line in text.lines() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let mut parts = line.split_whitespace();
-        let Some(hash) = parts.next() else { continue };
-        let name = parts.next().unwrap_or("").trim_start_matches('*');
-        if name.eq_ignore_ascii_case(file_name)
-            && hash.len() == 64
-            && hash.chars().all(|c| c.is_ascii_hexdigit())
-        {
-            return Some(hash.to_ascii_lowercase());
-        }
-    }
-    None
-}
-
-fn hex_encode(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        use std::fmt::Write as _;
-        let _ = write!(out, "{:02x}", b);
-    }
-    out
-}
-
-/// Read the expected SHA-256 for the installer from the release's SHA256SUMS.txt.
-async fn fetch_expected_sha(
-    client: &reqwest::Client,
-    assets: &[UpdateAsset],
-    installer_name: &str,
-) -> Result<Option<String>, String> {
-    let Some(sums) = assets
-        .iter()
-        .find(|a| a.name.eq_ignore_ascii_case("SHA256SUMS.txt"))
-    else {
-        return Ok(None);
-    };
-    let resp = client
-        .get(&sums.download_url)
-        .timeout(Duration::from_secs(30))
-        .send()
-        .await
-        .map_err(|e| format!("获取校验文件失败：{}", friendly_error(&e)))?;
-    if !resp.status().is_success() {
-        return Err(format!(
-            "获取校验文件失败：HTTP {}",
-            resp.status().as_u16()
-        ));
-    }
-    let bytes = resp
-        .bytes()
-        .await
-        .map_err(|e| format!("下载校验文件失败：{}", friendly_error(&e)))?;
-    if bytes.len() as u64 > MAX_SUMS_BYTES {
-        return Err("校验文件异常（体积过大），已取消更新".to_string());
-    }
-    let text = String::from_utf8_lossy(&bytes);
-    match parse_sums(&text, installer_name) {
-        Some(hash) => Ok(Some(hash)),
-        None => Err("发布校验文件中未找到安装包记录，已取消更新".to_string()),
-    }
-}
-
-/// Download the latest installer, verify its SHA-256, then hand off to the
-/// hidden updater helper. The app exits shortly afterwards; the helper keeps a
-/// centered overlay visible while silently installing and then restarts the app.
-#[tauri::command]
-pub async fn update_install(app: AppHandle) -> Result<(), String> {
-    let current_version = env!("CARGO_PKG_VERSION").to_string();
-    emit_progress(&app, "checking", "", 0, 0, 0.0, "正在获取最新版本信息…");
-
-    let client = reqwest::Client::builder()
-        .user_agent(format!("ChaosXCode/{}", current_version))
-        .connect_timeout(Duration::from_secs(15))
-        .timeout(Duration::from_secs(600))
-        .build()
-        .map_err(|e| {
-            let msg = format!("初始化网络客户端失败：{}", e);
-            emit_progress(&app, "error", "", 0, 0, 0.0, &msg);
-            msg
-        })?;
-
-    let info = fetch_latest(&client).await.map_err(|e| {
-        emit_progress(&app, "error", "", 0, 0, 0.0, &e);
-        e
-    })?;
-    if !info.has_update {
-        let msg = format!("当前版本 v{} 已是最新版本", current_version);
-        emit_progress(&app, "error", &info.latest_version, 0, 0, 0.0, &msg);
-        return Err(msg);
-    }
-    let version = info.latest_version.clone();
-
-    let setup_asset = info
-        .assets
-        .iter()
-        .find(|a| {
-            let n = a.name.to_ascii_lowercase();
-            n.starts_with("chaosxcode_setup_") && n.ends_with(".exe")
-        })
-        .cloned()
-        .ok_or_else(|| {
-            let msg = "最新 Release 中未找到 Windows 安装包（ChaosXCode_Setup_*.exe），请前往 GitHub Releases 手动下载".to_string();
-            emit_progress(&app, "error", &version, 0, 0, 0.0, &msg);
-            msg
-        })?;
-    if !setup_asset.download_url.starts_with(ALLOWED_URL_PREFIX) {
-        let msg = "安装包下载地址不在允许的 GitHub 仓库范围内".to_string();
-        emit_progress(&app, "error", &version, 0, 0, 0.0, &msg);
-        return Err(msg);
-    }
-
-    let dir = updates_dir()?;
-    fs::create_dir_all(&dir).map_err(|e| format!("无法创建更新目录：{}", e))?;
-    let file_name = sanitize_file_name(&setup_asset.name);
-    let final_path = dir.join(&file_name);
-    let part_path = dir.join(format!("{}.part", file_name));
-
-    let expected_sha = match fetch_expected_sha(&client, &info.assets, &setup_asset.name).await {
-        Ok(v) => v,
-        Err(e) => {
-            emit_progress(&app, "error", &version, 0, 0, 0.0, &e);
-            return Err(e);
-        }
-    };
-
-    emit_progress(
-        &app,
-        "downloading",
-        &version,
-        0,
-        setup_asset.size,
-        0.0,
-        "正在下载安装包…",
-    );
-
-    let resp = client
-        .get(&setup_asset.download_url)
-        .header("Accept", "application/octet-stream")
-        .send()
-        .await
-        .map_err(|e| {
-            let msg = friendly_error(&e);
-            emit_progress(&app, "error", &version, 0, 0, 0.0, &msg);
-            msg
-        })?;
-    if !resp.status().is_success() {
-        let msg = format!("下载安装包失败：HTTP {}", resp.status().as_u16());
-        emit_progress(&app, "error", &version, 0, 0, 0.0, &msg);
-        return Err(msg);
-    }
-    let total = resp.content_length().unwrap_or(setup_asset.size);
-
-    let mut file = File::create(&part_path).map_err(|e| {
-        let msg = format!("无法写入更新文件：{}", e);
-        emit_progress(&app, "error", &version, 0, total, 0.0, &msg);
-        msg
-    })?;
-
-    let mut hasher = Sha256::new();
-    let mut downloaded: u64 = 0;
-    let mut last_emit = Instant::now();
-    let mut stream = resp.bytes_stream();
-
-    while let Some(chunk) = stream.next().await {
-        let chunk = match chunk {
-            Ok(c) => c,
-            Err(e) => {
-                let _ = fs::remove_file(&part_path);
-                let msg = format!("下载安装包中断：{}", friendly_error(&e));
-                emit_progress(&app, "error", &version, downloaded, total, 0.0, &msg);
-                return Err(msg);
-            }
-        };
-        downloaded += chunk.len() as u64;
-        if downloaded > MAX_INSTALLER_BYTES {
-            drop(file);
-            let _ = fs::remove_file(&part_path);
-            let msg = "安装包超过允许的最大体积，已取消更新".to_string();
-            emit_progress(&app, "error", &version, downloaded, total, 0.0, &msg);
-            return Err(msg);
-        }
-        if let Err(e) = file.write_all(&chunk) {
-            drop(file);
-            let _ = fs::remove_file(&part_path);
-            let msg = format!("写入安装包失败：{}", e);
-            emit_progress(&app, "error", &version, downloaded, total, 0.0, &msg);
-            return Err(msg);
-        }
-        hasher.update(&chunk);
-        if last_emit.elapsed() >= Duration::from_millis(120) {
-            let percent = if total > 0 {
-                (downloaded as f64 / total as f64 * 100.0).min(100.0)
-            } else {
-                0.0
-            };
-            emit_progress(
-                &app,
-                "downloading",
-                &version,
-                downloaded,
-                total,
-                percent,
-                "正在下载安装包…",
-            );
-            last_emit = Instant::now();
-        }
-    }
-    if let Err(e) = file.flush() {
-        drop(file);
-        let _ = fs::remove_file(&part_path);
-        let msg = format!("保存安装包失败：{}", e);
-        emit_progress(&app, "error", &version, downloaded, total, 0.0, &msg);
-        return Err(msg);
-    }
-    drop(file);
-
-    let actual_sha = hex_encode(&hasher.finalize());
-    if let Some(expected) = expected_sha {
-        emit_progress(
-            &app,
-            "verifying",
-            &version,
-            downloaded,
-            downloaded.max(total),
-            100.0,
-            "正在校验安装包完整性…",
-        );
-        if !actual_sha.eq_ignore_ascii_case(&expected) {
-            let _ = fs::remove_file(&part_path);
-            let msg = "安装包 SHA-256 校验失败，已取消更新（请稍后重试或前往 GitHub Releases 手动下载）".to_string();
-            emit_progress(&app, "error", &version, downloaded, total, 0.0, &msg);
-            return Err(msg);
-        }
-    }
-    if downloaded < 100_000 {
-        let _ = fs::remove_file(&part_path);
-        let msg = "下载的安装包不完整，已取消更新".to_string();
-        emit_progress(&app, "error", &version, downloaded, total, 0.0, &msg);
-        return Err(msg);
-    }
-    if final_path.exists() {
-        let _ = fs::remove_file(&final_path);
-    }
-    fs::rename(&part_path, &final_path).map_err(|e| {
-        let msg = format!("准备安装包失败：{}", e);
-        emit_progress(&app, "error", &version, downloaded, total, 0.0, &msg);
-        msg
-    })?;
-
-    emit_progress(
-        &app,
-        "installing",
-        &version,
-        downloaded,
-        downloaded.max(total),
-        100.0,
-        "正在后台静默安装，完成后将自动重启应用…",
-    );
-
-    let script_path = dir.join("apply-update.ps1");
-    write_updater_script(&script_path).map_err(|e| {
-        emit_progress(&app, "error", &version, downloaded, total, 0.0, &e);
-        e
-    })?;
-    let exe = std::env::current_exe().map_err(|e| {
-        let msg = format!("无法定位当前程序路径：{}", e);
-        emit_progress(&app, "error", &version, downloaded, total, 0.0, &msg);
-        msg
-    })?;
-
-    let version_label = format!("v{}", version);
-    spawn_updater(
-        &script_path.to_string_lossy(),
-        &final_path.to_string_lossy(),
-        &version_label,
-        &exe.to_string_lossy(),
-        &dir.to_string_lossy(),
-    )
-    .map_err(|e| {
-        emit_progress(&app, "error", &version, downloaded, total, 0.0, &e);
-        e
-    })?;
-
-    // Give the helper time to show its overlay, then quit so the installer can
-    // replace the running executable without prompting or showing any window.
-    let app_handle = app.clone();
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(900)).await;
-        app_handle.exit(0);
-    });
-    Ok(())
-}
-
-fn spawn_updater(
-    script: &str,
-    setup: &str,
-    version: &str,
-    old_exe: &str,
-    work_dir: &str,
-) -> Result<(), String> {
-    let pid = std::process::id().to_string();
-    let mut cmd = Command::new("powershell.exe");
-    cmd.args([
-        "-NoProfile",
-        "-NonInteractive",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-WindowStyle",
-        "Hidden",
-        "-File",
-        script,
-        "-ParentPid",
-        &pid,
-        "-Setup",
-        setup,
-        "-Version",
-        version,
-        "-OldExe",
-        old_exe,
-        "-WorkDir",
-        work_dir,
-    ])
-    .stdin(Stdio::null())
-    .stdout(Stdio::null())
-    .stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // CREATE_NO_WINDOW: the helper itself must stay invisible; its WPF
-        // overlay is the only thing shown on screen.
-        cmd.creation_flags(0x0800_0000);
-    }
-    cmd.spawn()
-        .map_err(|e| format!("无法启动更新安装进程：{}", e))?;
-    Ok(())
-}
-
-fn write_updater_script(path: &Path) -> Result<(), String> {
-    // UTF-8 BOM so Windows PowerShell 5.1 reads the Chinese strings correctly.
-    let mut bytes = vec![0xEF, 0xBB, 0xBF];
-    bytes.extend_from_slice(UPDATER_PS1.as_bytes());
-    fs::write(path, bytes).map_err(|e| format!("无法写入更新脚本：{}", e))
-}
-
-const UPDATER_PS1: &str = r##"param(
-  [Parameter(Mandatory=$true)][int]$ParentPid,
-  [Parameter(Mandatory=$true)][string]$Setup,
-  [Parameter(Mandatory=$true)][string]$Version,
-  [string]$OldExe = "",
-  [string]$WorkDir = ""
-)
-
-$ErrorActionPreference = 'Stop'
-$script:exitCode = -1
-$script:proc = $null
-$script:state = 'wait'
-$script:deadline = (Get-Date).AddMinutes(12)
-$script:parentPid = $ParentPid
-$script:setupPath = $Setup
-$script:versionText = $Version
-$script:oldExe = $OldExe
-$script:window = $null
-
-try {
-  Add-Type -AssemblyName PresentationFramework
-  Add-Type -AssemblyName PresentationCore
-  Add-Type -AssemblyName WindowsBase
-
-  $window = New-Object System.Windows.Window
-  $window.WindowStyle = 'None'
-  $window.AllowsTransparency = $true
-  $window.Background = [System.Windows.Media.Brushes]::Transparent
-  $window.Topmost = $true
-  $window.ResizeMode = 'NoResize'
-  $window.Width = 580
-  $window.Height = 236
-  $window.WindowStartupLocation = 'CenterScreen'
-  $window.ShowInTaskbar = $false
-  $window.ShowActivated = $false
-  $window.Title = 'Chaos X Code 更新'
-  $window.FontFamily = New-Object System.Windows.Media.FontFamily('Microsoft YaHei UI, Segoe UI')
-
-  $border = New-Object System.Windows.Controls.Border
-  $border.CornerRadius = New-Object System.Windows.CornerRadius(18)
-  $border.BorderThickness = New-Object System.Windows.Thickness(1)
-  $border.BorderBrush = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromRgb(43, 58, 86))
-  $border.Background = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromRgb(11, 15, 23))
-  $border.Padding = New-Object System.Windows.Thickness(32, 26, 32, 24)
-  $window.Content = $border
-
-  $stack = New-Object System.Windows.Controls.StackPanel
-  $stack.VerticalAlignment = 'Center'
-  $stack.HorizontalAlignment = 'Center'
-  $border.Child = $stack
-
-  $brand = New-Object System.Windows.Controls.TextBlock
-  $brand.Text = 'CHAOS X CODE'
-  $brand.FontSize = 11
-  $brand.FontWeight = 'SemiBold'
-  $brand.Foreground = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromRgb(96, 165, 250))
-  $brand.HorizontalAlignment = 'Center'
-  $brand.Margin = New-Object System.Windows.Thickness(0, 0, 0, 10)
-  $stack.Children.Add($brand) | Out-Null
-
-  $title = New-Object System.Windows.Controls.TextBlock
-  $title.Text = 'Chaos X Code 正在安装更新，请稍后'
-  $title.FontSize = 21
-  $title.FontWeight = 'SemiBold'
-  $title.Foreground = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromRgb(241, 245, 249))
-  $title.HorizontalAlignment = 'Center'
-  $stack.Children.Add($title) | Out-Null
-
-  $sub = New-Object System.Windows.Controls.TextBlock
-  $sub.Text = '新版本 ' + $Version + ' · 全程静默安装，完成后将自动重启应用'
-  $sub.FontSize = 12.5
-  $sub.Foreground = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromRgb(148, 163, 184))
-  $sub.HorizontalAlignment = 'Center'
-  $sub.Margin = New-Object System.Windows.Thickness(0, 9, 0, 20)
-  $stack.Children.Add($sub) | Out-Null
-
-  $bar = New-Object System.Windows.Controls.ProgressBar
-  $bar.Height = 4
-  $bar.Width = 440
-  $bar.IsIndeterminate = $true
-  $bar.Foreground = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromRgb(59, 130, 246))
-  $bar.Background = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromRgb(30, 41, 59))
-  $bar.BorderThickness = New-Object System.Windows.Thickness(0)
-  $stack.Children.Add($bar) | Out-Null
-
-  $hint = New-Object System.Windows.Controls.TextBlock
-  $hint.Text = '请稍候，安装过程不会显示安装向导'
-  $hint.FontSize = 10.5
-  $hint.Foreground = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromRgb(100, 116, 139))
-  $hint.HorizontalAlignment = 'Center'
-  $hint.Margin = New-Object System.Windows.Thickness(0, 13, 0, 0)
-  $stack.Children.Add($hint) | Out-Null
-
-  $script:window = $window
-  $timer = New-Object System.Windows.Threading.DispatcherTimer
-  $timer.Interval = [TimeSpan]::FromMilliseconds(220)
-  $timer.Add_Tick({
-    try {
-      if ((Get-Date) -gt $script:deadline) {
-        if ($script:proc -and (-not $script:proc.HasExited)) { try { $script:proc.Kill() } catch {} }
-        $script:exitCode = 124
-        $script:state = 'done'
-        $script:window.Close()
-        return
-      }
-      if ($script:state -eq 'wait') {
-        $parent = Get-Process -Id $script:parentPid -ErrorAction SilentlyContinue
-        if (-not $parent) {
-          $script:state = 'install'
-          $script:proc = Start-Process -FilePath $script:setupPath -ArgumentList '/S' -PassThru -WindowStyle Hidden
-        }
-      } elseif ($script:state -eq 'install') {
-        if ($script:proc -and $script:proc.HasExited) {
-          $script:exitCode = $script:proc.ExitCode
-          $script:state = 'done'
-          $script:window.Close()
-        }
-      }
-    } catch {
-      $script:exitCode = 1
-      $script:state = 'done'
-      if ($script:window) { try { $script:window.Close() } catch {} }
-    }
-  })
-  $timer.Start()
-  $window.ShowDialog() | Out-Null
-  $timer.Stop()
-  $window.Close()
-} catch {
-  $script:exitCode = 1
-}
-
-$installed = $false
-if ($script:exitCode -eq 0 -or $script:exitCode -eq 3010) {
-  try {
-    $installDir = (Get-ItemProperty -Path 'HKCU:\Software\ChaosXCode' -ErrorAction Stop).InstallDir
-  } catch {
-    $installDir = $null
-  }
-  if (-not $installDir) {
-    $installDir = Join-Path $env:LOCALAPPDATA 'Programs\ChaosXCode'
-  }
-  $newExe = Join-Path $installDir 'chaos-x-code.exe'
-  if (Test-Path -LiteralPath $newExe) {
-    Start-Sleep -Milliseconds 350
-    Start-Process -FilePath $newExe -WorkingDirectory $installDir
-    $installed = $true
-  }
-}
-
-if (-not $installed) {
-  try {
-    Add-Type -AssemblyName PresentationFramework
-    $detail = if ($script:exitCode -eq -1) { '更新进程异常退出。' } else { '安装程序返回代码 ' + $script:exitCode + '。' }
-    [System.Windows.MessageBox]::Show(
-      "Chaos X Code 更新未能完成。`n`n" + $detail + "`n请稍后重试，或前往 GitHub Releases 手动下载最新安装包。",
-      'Chaos X Code 更新',
-      [System.Windows.MessageBoxButton]::OK,
-      [System.Windows.MessageBoxImage]::Warning
-    ) | Out-Null
-  } catch {}
-  if ($script:oldExe -and (Test-Path -LiteralPath $script:oldExe)) {
-    try { Start-Process -FilePath $script:oldExe } catch {}
-  }
-}
-
-try { Remove-Item -LiteralPath $script:setupPath -Force -ErrorAction SilentlyContinue } catch {}
-try { Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue } catch {}
-"##;
-
 #[cfg(test)]
 mod tests {
-    use super::{is_newer, parse_sums, sanitize_file_name};
+    use super::friendly_updater_error;
 
     #[test]
-    fn compares_versions() {
-        assert!(is_newer("0.1.1", "0.1.0"));
-        assert!(is_newer("v0.2.0", "0.1.9"));
-        assert!(is_newer("1.0", "0.9.9"));
-        assert!(!is_newer("0.1.0", "0.1.0"));
-        assert!(!is_newer("0.1.0", "0.1.1"));
-        assert!(!is_newer("0.1.0-beta.1", "0.1.0"));
-        assert!(is_newer("0.1.0", "0.1.0-beta.1"));
-    }
-
-    #[test]
-    fn parses_checksum_manifest() {
-        let text = "\
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  ChaosXCode_Setup_v0.1.3.exe
-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb *ChaosXCode-windows-x64.zip
-";
-        assert_eq!(
-            parse_sums(text, "ChaosXCode_Setup_v0.1.3.exe").as_deref(),
-            Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-        );
-        assert_eq!(
-            parse_sums(text, "ChaosXCode-windows-x64.zip").as_deref(),
-            Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
-        );
-        assert!(parse_sums(text, "missing.exe").is_none());
-    }
-
-    #[test]
-    fn sanitizes_installer_file_names() {
-        assert_eq!(
-            sanitize_file_name("ChaosXCode_Setup_v0.1.3.exe"),
-            "ChaosXCode_Setup_v0.1.3.exe"
-        );
-        assert_eq!(
-            sanitize_file_name("..\\..\\evil name.exe"),
-            "evilname.exe"
-        );
-        assert_eq!(sanitize_file_name("bad"), "ChaosXCode_Setup.exe");
+    fn maps_known_updater_errors_to_chinese() {
+        let msg = friendly_updater_error(&tauri_plugin_updater::Error::ReleaseNotFound);
+        assert!(msg.contains("latest.json"));
+        let msg = friendly_updater_error(&tauri_plugin_updater::Error::EmptyEndpoints);
+        assert!(msg.contains("更新地址"));
     }
 }

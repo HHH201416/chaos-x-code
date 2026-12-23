@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "generatedAt": "2026-12-23T12:02:06Z",
+  "algorithm": "sha256",
+  "files": {
+    "apps/desktop/src-tauri/src/commands/agent.rs": "674fa1024988f779383549fcb7d7320ee9967893f6e7e815b113974b8d589bc9",
+    "apps/desktop/src-tauri/src/commands/mods.rs": "6fc28856072edc35f6a91982e7712fd87b21eb89395fd85bffa09c03904c1f48",
+    "apps/desktop/src-tauri/src/lib.rs": "dfe60012892b55da6bc54748b3bc823bede83cf0fa2b5756e4732747bd41f110",
+    "apps/desktop/src-tauri/src/main.rs": "e2a1eafd89e60d2b790f8071f3fdd4f00cdc185c6ab9bd930951b7c9281ae573",
+    "apps/desktop/src-tauri/src/security/audit.rs": "ca115b963402e5026f441ee967aeb29f8b2c456b82801327d07d03dbd3ffe8d7",
+    "apps/desktop/src-tauri/src/security/mod.rs": "ee52a2e43528fdd062e74601e828cf2fc50c48c98263cf07f7857d5ceda4a9e7",
+    "apps/desktop/src-tauri/src/security/paths.rs": "f0950830d1a1177d39c019a989561e65974bdfd51d5455215cdad45e033db31f",
+    "apps/desktop/src-tauri/src/security/vault.rs": "8df57683571cd20d623d9a418bf891d3a682a62ebded09f014a8a8afaf28becf",
+    "apps/desktop/src/kernel/approvalGate.ts": "5f6bb7def213a0d0d567aa89074d7dbad780b8e35d552e28f8c27ab040ca4b7d",
+    "apps/desktop/src/kernel/runtime.ts": "c4730c625a92594734007f8c619ff947b01ffdf90da521dbdd0fa64f9a284505",
+    "apps/desktop/src/kernel/sandbox.ts": "e4822237dfacb7f21652d37d919fbc54bd962aa410a31e2c3ad1206609997844"
+  }
+}

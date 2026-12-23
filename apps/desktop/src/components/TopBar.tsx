@@ -44,6 +44,9 @@ export function TopBar() {
   const workbenchCollapsed = useApp((s) => s.workbenchCollapsed);
   const updateInfo = useApp((s) => s.updateInfo);
   const updateChecking = useApp((s) => s.updateChecking);
+  const updateInstalling = useApp((s) => s.updateInstalling);
+  const updateStage = useApp((s) => s.updateStage);
+  const updatePercent = useApp((s) => s.updatePercent);
   const checkUpdate = useApp((s) => s.checkUpdate);
   const setUpdateModalOpen = useApp((s) => s.setUpdateModalOpen);
   const account = useApp((s) => s.account);
@@ -71,6 +74,25 @@ export function TopBar() {
   const ModeIcon = mode.icon;
   const loggedIn = !!account?.loggedIn;
   const syncLabel = syncBusy ? "同步中" : loggedIn ? (syncState?.status === "synced" ? "已同步" : "待同步") : "未登录";
+  const updateBusy = updateChecking || updateInstalling;
+  const updateStageText: Record<string, string> = {
+    checking: "检查中…",
+    downloading: `下载中 ${Math.round(updatePercent)}%`,
+    verifying: "校验中…",
+    downloaded: "待安装",
+    installing: "安装中…",
+    relaunching: "待重启…",
+  };
+  const updateTitle = updateInstalling
+    ? `正在应用内更新：${updateStageText[updateStage] || "更新中…"}（点击查看进度）`
+    : updateChecking
+      ? "正在检查更新…"
+      : updateInfo?.hasUpdate
+        ? `发现新版本 v${updateInfo.latestVersion}，点击查看更新详情`
+        : updateInfo
+          ? "当前已是最新版本，点击重新检查"
+          : "检查更新（应用内下载、静默安装、自动重启）";
+  const fullAccessActive = !!settings.fullAccess && (settings.chatMode === "build" || settings.chatMode === "goal");
 
   return (
     <header className="app-topbar">
@@ -106,6 +128,11 @@ export function TopBar() {
           >
             <ModeIcon size={14} className="text-[var(--accent-bright)]" />
             <span>{mode.label}</span>
+            {fullAccessActive && (
+              <span className="hidden items-center gap-1 rounded-full bg-[rgba(239,68,68,0.16)] px-1.5 py-[1px] text-[10px] font-semibold text-[#fca5a5] sm:inline-flex" title="完全权限已开启：写入与命令无需审批，直接执行">
+                完全权限
+              </span>
+            )}
             <span className={`h-[6px] w-[6px] rounded-full ${waiting ? "bg-[var(--warning)] dot-pulse" : running ? "bg-[var(--accent)] dot-pulse" : "bg-[var(--success)]"}`} />
           </button>
           {modeOpen && (
@@ -169,16 +196,16 @@ export function TopBar() {
 
         <button
           type="button"
-          className={`icon-btn relative ${updateInfo?.hasUpdate ? "!text-[#86efac]" : ""}`}
-          title={updateInfo?.hasUpdate ? `发现新版本 v${updateInfo.latestVersion}，点击查看发布说明` : "检查更新（GitHub Releases）"}
+          className={`icon-btn relative ${updateInfo?.hasUpdate ? "!text-[#86efac]" : updateInstalling ? "!text-[#93c5fd]" : ""}`}
+          title={updateTitle}
           aria-label="检查更新"
           onClick={() => {
             setUpdateModalOpen(true);
             void checkUpdate({ silent: true });
           }}
         >
-          {updateChecking ? <RefreshCw size={16} className="spin" /> : <Download size={16} />}
-          {updateInfo?.hasUpdate && !updateChecking && (
+          {updateBusy ? <RefreshCw size={16} className="spin" /> : <Download size={16} />}
+          {updateInfo?.hasUpdate && !updateBusy && (
             <span className="absolute right-[5px] top-[5px] h-[6px] w-[6px] rounded-full bg-[#22c55e] shadow-[0_0_6px_rgba(34,197,94,0.9)]" />
           )}
         </button>

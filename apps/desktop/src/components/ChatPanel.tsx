@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
+  ArrowDown,
   Check,
   ChevronRight,
   Copy,
@@ -15,9 +16,11 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { useApp } from "../stores/useApp";
+import { useMods } from "../stores/useMods";
 import type { Message } from "../services/types";
 import { ToolCallCard } from "./ToolCallCard";
 import { ApprovalCard } from "./ApprovalCard";
+import { ModSlot } from "./ModSlot";
 import { LogoMark } from "./Logo";
 import { formatTime } from "../services/format";
 
@@ -246,8 +249,10 @@ export function ChatPanel() {
   const openWorkbenchTab = useApp((s) => s.openWorkbenchTab);
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
   const stickRef = useRef(true);
+  const [atBottom, setAtBottom] = useState(true);
 
   const thread = threads.find((t) => t.id === activeThreadId);
   const msgs = activeThreadId ? messagesMap[activeThreadId] || [] : [];
@@ -256,14 +261,43 @@ export function ChatPanel() {
   const waiting = !!(activeThreadId && waitingApprovals[activeThreadId]);
   const modeMeta = MODE_META[settings.chatMode] || MODE_META.build;
 
-  useEffect(() => {
+  /** Always pin the transcript to the very bottom (used for streaming, new messages, send, switch). */
+  const pinToBottom = (smooth = false) => {
+    stickRef.current = true;
+    setAtBottom(true);
     const el = scrollRef.current;
     if (!el) return;
-    if (stickRef.current) el.scrollTop = el.scrollHeight;
-  }, [visible.length, msgs, activeThreadId]);
+    if (smooth && typeof el.scrollTo === "function") el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    else el.scrollTop = el.scrollHeight;
+  };
 
+  // Follow streaming output, tool cards, approval cards and any height change while sticky.
+  useEffect(() => {
+    const el = scrollRef.current;
+    const content = contentRef.current;
+    if (!el) return;
+    const follow = () => {
+      if (stickRef.current) el.scrollTop = el.scrollHeight;
+    };
+    follow();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(follow);
+    ro.observe(el);
+    if (content) ro.observe(content);
+    return () => ro.disconnect();
+  }, [activeThreadId]);
+
+  // New / updated messages and streaming chunks keep the view pinned to the bottom.
+  useEffect(() => {
+    if (!stickRef.current) return;
+    const el = scrollRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [visible.length, msgs, activeThreadId, running, waiting]);
+
+  // Switching conversations always jumps to the latest message.
   useEffect(() => {
     stickRef.current = true;
+    setAtBottom(true);
     const el = scrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [activeThreadId]);
@@ -271,7 +305,10 @@ export function ChatPanel() {
   const onScroll = () => {
     const el = scrollRef.current;
     if (!el) return;
-    stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    // Treat "near bottom" (within 80px) as sticky even during high-frequency streaming.
+    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    stickRef.current = near;
+    setAtBottom(near);
   };
 
   const autoGrow = () => {
@@ -284,12 +321,100 @@ export function ChatPanel() {
     autoGrow();
   }, [draft]);
 
+  const pushLocalAssistant = (content: string) => {
+    const st = useApp.getState();
+    const tid = st.activeThreadId;
+    if (!tid) {
+      st.toast("info", "Mods", content.replace(/\n+/g, " · ").slice(0, 160));
+      return;
+    }
+    const msg: Message = {
+      id: typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `local-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+      threadId: tid,
+      role: "assistant",
+      content,
+      createdAt: new Date().toISOString(),
+    };
+    useApp.setState((s) => ({ messages: { ...s.messages, [tid]: [...(s.messages[tid] || []), msg] } }));
+    pinToBottom();
+  };
+
+  /** Local `/mod` slash commands: list / enable / disable / reload / undo (never calls the model). */
+  const runModCommand = async (args: string) => {
+    const m = useMods.getState();
+    const parts = args.trim().split(/\s+/).filter(Boolean);
+    const cmd = (parts[0] || "list").toLowerCase();
+    const modId = parts[1] || "";
+    const usage =
+      "用法：\n" +
+      "• `/mod list` — 列出已安装 Mod 与加载状态\n" +
+      "• `/mod enable <id>` — 启用并热加载 Mod\n" +
+      "• `/mod disable <id>` — 禁用并热卸载 Mod\n" +
+      "• `/mod reload` — 重新扫描并热加载全部已启用 Mod\n" +
+      "• `/mod undo` — 撤销最近一次自修改（Git 快照回滚）";
+    try {
+      if (cmd === "list") {
+        await m.refreshAndReload();
+        const s = useMods.getState();
+        if (s.mods.length === 0) {
+          pushLocalAssistant("当前没有已安装的 Mod。可以让 Agent “写一个 mod 实现…”自动创建，或在 设置 → Mods 中新建。");
+          return;
+        }
+        const lines = s.mods.map((mod) => {
+          const state = s.loadedIds.includes(mod.id) ? "活跃" : mod.enabled ? "已启用（未加载）" : "已禁用";
+          const err = mod.error || s.loadErrors[mod.id];
+          return `- \`${mod.id}\` ${mod.name || ""} · ${state} · v${mod.version || "1.0.0"}${mod.source === "agent" ? " · Agent 自修改" : ""}${err ? ` · 错误：${err}` : ""}${mod.description ? `\n  ${mod.description}` : ""}`;
+        });
+        pushLocalAssistant(`已安装 Mod（${s.mods.length} 个，活跃 ${s.loadedIds.length} 个）：\n${lines.join("\n")}${s.circuit.frozen ? "\n\n注意：自修改已熔断，请到 设置 → Mods 手动重置。" : ""}`);
+      } else if (cmd === "enable" || cmd === "disable") {
+        if (!modId) {
+          pushLocalAssistant(`请指定 Mod id，例如 \`/mod ${cmd} my-mod\`。\n\n${usage}`);
+          return;
+        }
+        const enable = cmd === "enable";
+        await m.toggle(modId, enable);
+        const s = useMods.getState();
+        const loaded = s.loadedIds.includes(modId);
+        const err = s.loadErrors[modId];
+        pushLocalAssistant(
+          enable
+            ? loaded
+              ? `已启用 Mod \`${modId}\` 并热加载生效（当前活跃 ${s.loadedIds.length} 个）。`
+              : `已启用 Mod \`${modId}\`，但加载失败：${err || "未知错误"}。`
+            : `已禁用 Mod \`${modId}\` 并热卸载（当前活跃 ${s.loadedIds.length} 个）。`,
+        );
+      } else if (cmd === "reload") {
+        await m.refreshAndReload();
+        const s = useMods.getState();
+        pushLocalAssistant(`已重新扫描并热加载 Mod：活跃 ${s.loadedIds.length} 个${s.loadedIds.length ? `（${s.loadedIds.join("、")}）` : ""}${Object.keys(s.loadErrors).length ? `；失败：${Object.entries(s.loadErrors).map(([k, v]) => `${k}（${v}）`).join("、")}` : ""}。`);
+      } else if (cmd === "undo") {
+        const message = await m.rollback();
+        await m.refreshHistory().catch(() => undefined);
+        const s = useMods.getState();
+        pushLocalAssistant(`${message}\n当前活跃 Mod：${s.loadedIds.length ? s.loadedIds.join("、") : "无"}。`);
+      } else {
+        pushLocalAssistant(`未知的 /mod 子命令 \`${cmd}\`。\n\n${usage}`);
+      }
+    } catch (e) {
+      pushLocalAssistant(`/mod ${cmd} 执行失败：${String((e as Error)?.message || e)}`);
+    }
+  };
+
   const submit = () => {
     const text = draft.trim();
-    if (!text || running) return;
+    if (!text) return;
+    // Slash commands are handled locally and allowed even while a run is in progress.
+    if (/^\/mod(\s|$)/i.test(text)) {
+      setDraft("");
+      void runModCommand(text.replace(/^\/mod\s*/i, ""));
+      return;
+    }
+    if (running) return;
     stickRef.current = true;
+    setAtBottom(true);
     setDraft("");
     void sendMessage(text);
+    requestAnimationFrame(() => pinToBottom());
   };
 
   const placeholder = running
@@ -327,6 +452,7 @@ export function ChatPanel() {
           ) : thread?.status === "failed" ? (
             <span className="chip chip-danger !h-[20px] !px-2 !text-[10.5px]">失败</span>
           ) : null}
+          <ModSlot slot="chat.header" className="chip !h-[20px] max-w-[240px] truncate !px-2 !text-[10.5px] !text-[var(--text-sub)]" />
         </div>
         <button type="button" className="btn btn-ghost btn-sm" title="新建会话" onClick={() => void newThread()}>
           <MessageSquarePlus size={14.5} />
@@ -335,7 +461,8 @@ export function ChatPanel() {
       </div>
 
       {/* Messages */}
-      <div ref={scrollRef} onScroll={onScroll} className="scroll relative flex-1 overflow-y-auto">
+      <div className="relative min-h-0 flex-1">
+        <div ref={scrollRef} onScroll={onScroll} className="scroll absolute inset-0 overflow-y-auto">
         {visible.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center px-8 py-8">
             <div className="anim-pop w-full max-w-[580px]">
@@ -378,7 +505,9 @@ export function ChatPanel() {
                       disabled={running}
                       onClick={() => {
                         stickRef.current = true;
+                        setAtBottom(true);
                         void sendMessage(s.prompt);
+                        requestAnimationFrame(() => pinToBottom());
                       }}
                       className="card card-hover group flex items-start gap-2.5 p-3 text-left disabled:opacity-45"
                     >
@@ -405,7 +534,7 @@ export function ChatPanel() {
             </div>
           </div>
         ) : (
-          <div className="pb-4 pt-3">
+          <div ref={contentRef} className="pb-4 pt-3">
             {visible.map((m, i) =>
               m.role === "user" ? (
                 <UserMessage key={m.id} m={m} />
@@ -417,6 +546,19 @@ export function ChatPanel() {
               <div className="sys-note px-4">正在准备请求…</div>
             )}
           </div>
+        )}
+        </div>
+        {!atBottom && visible.length > 0 && (
+          <button
+            type="button"
+            className="btn btn-sm anim-fade absolute bottom-3 left-1/2 z-10 -translate-x-1/2 shadow-[0_8px_24px_rgba(0,0,0,0.45)]"
+            style={{ background: "rgba(17,24,39,0.94)", border: "1px solid var(--border-strong)" }}
+            title="回到会话最底部并继续自动跟随"
+            onClick={() => pinToBottom(true)}
+          >
+            <ArrowDown size={13} />
+            回到底部
+          </button>
         )}
       </div>
 
@@ -435,6 +577,7 @@ export function ChatPanel() {
 
       {/* Composer */}
       <div className="flex-shrink-0 px-3.5 pb-3.5">
+        <ModSlot slot="chat.footer" className="mb-1 block truncate px-1 text-[10.5px] text-[var(--text-faint)]" />
         <div
           className="rounded-[14px] p-2 transition-shadow duration-200 focus-within:shadow-[0_0_0_3px_rgba(59,130,246,0.14)]"
           style={{ background: "rgba(8,12,20,0.72)", border: "1px solid var(--border-strong)" }}

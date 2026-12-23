@@ -1,6 +1,6 @@
 {
   "productName": "Chaos X Code",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "identifier": "com.chaosxcode.app",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -29,8 +29,15 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"],
+    "targets": [
+      "nsis"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
     "publisher": "Chaos X Code",
     "copyright": "© 2026 Chaos X Code",
     "licenseFile": "../../../LICENSE.txt",
@@ -43,11 +50,25 @@
       },
       "nsis": {
         "installMode": "currentUser",
-        "languages": ["SimpChinese", "English"],
+        "languages": [
+          "SimpChinese",
+          "English"
+        ],
         "displayLanguageSelector": false,
         "installerIcon": "icons/icon.ico",
         "headerImage": "../branding/installer-header.bmp",
         "sidebarImage": "../branding/installer-sidebar.bmp"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDVGNUVENTk5MTI5RENDMTAKUldRUXpKMFNtZFZlWC9DOGkxaWw4MXVsT1dialRxbWV3a3hHRE9KYUdXVVZiRkpHMjFkV3RBWmcK",
+      "endpoints": [
+        "https://github.com/HHH201416/chaos-x-code/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "quiet"
       }
     }
   }

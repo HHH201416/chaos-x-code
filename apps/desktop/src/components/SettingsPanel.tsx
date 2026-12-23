@@ -12,6 +12,7 @@ import {
   ListChecks,
   RefreshCw,
   Save,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -22,6 +23,7 @@ import { useApp } from "../stores/useApp";
 import { api } from "../services/api";
 import type { ProviderSummary } from "../services/types";
 import { statusMeta } from "./ProviderSelector";
+import { ModsPanel } from "./ModsPanel";
 import { formatTime } from "../services/format";
 
 function Switch({ checked, onChange, disabled, title }: { checked: boolean; onChange: (v: boolean) => void; disabled?: boolean; title?: string }) {
@@ -267,6 +269,9 @@ export function SettingsPanel() {
   const appVersion = useApp((s) => s.appVersion);
   const updateInfo = useApp((s) => s.updateInfo);
   const updateChecking = useApp((s) => s.updateChecking);
+  const updateInstalling = useApp((s) => s.updateInstalling);
+  const updateStage = useApp((s) => s.updateStage);
+  const updatePercent = useApp((s) => s.updatePercent);
   const updateError = useApp((s) => s.updateError);
   const checkUpdate = useApp((s) => s.checkUpdate);
   const setUpdateModalOpen = useApp((s) => s.setUpdateModalOpen);
@@ -347,13 +352,76 @@ export function SettingsPanel() {
             : settings.chatMode === "plan"
               ? "Plan：只开放只读工具，Agent 先调研并输出分步实施计划，不直接改文件。"
               : settings.chatMode === "goal"
-                ? "Goal：围绕目标自主多步执行，不限制工具调用轮次；写入文件与命令仍需你审批。"
-                : "Build：可调用全部工具；写入文件、修改文件与运行命令必须经你审批，批准前展示 Diff 或命令全文。"}
+                ? "Goal：围绕目标自主多步执行，不限制工具调用轮次；写入文件与命令默认需审批（开启完全权限后直接执行）。"
+                : "Build：可调用全部工具；写入文件、修改文件与运行命令默认需审批，开启完全权限后直接执行。"}
         </div>
-        <div className="mt-2 rounded-[8px] border border-[var(--border)] bg-black/20 px-2.5 py-1.5 text-[10.5px] leading-relaxed text-[var(--text-faint)]">
+
+        <div className="mt-1.5 rounded-[8px] border border-[var(--border)] bg-black/20 px-2.5 py-1.5 text-[10.5px] leading-relaxed text-[var(--text-faint)]">
           当前生效审批策略：<span className="mono text-[var(--text-sub)]">{settings.approvalMode}</span>
-          （Ask / Plan 强制只读；Build / Goal 强制审批，不允许自动放行写入与命令）。
+          （Ask / Plan 强制只读；Build / Goal {settings.fullAccess ? "完全权限：无需任何审批，直接执行" : "强制审批，不允许自动放行写入与命令"}）。
         </div>
+
+        <div className="my-2.5 h-px bg-[var(--border)]" />
+
+        {/* Full access */}
+        <label className="flex cursor-pointer items-start gap-2">
+          <input
+            type="checkbox"
+            className="mt-[3px] accent-[var(--accent)]"
+            checked={!!settings.fullAccess}
+            disabled={settings.chatMode === "ask" || settings.chatMode === "plan"}
+            onChange={(e) => void updateSettings({ fullAccess: e.target.checked })}
+          />
+          <span className="min-w-0 flex-1">
+            <span className="flex items-center gap-1.5 text-[11.5px] font-medium text-[var(--text-main)]">
+              <ShieldAlert size={13} className={settings.fullAccess ? "text-[#fca5a5]" : "text-[var(--text-faint)]"} />
+              完全权限（Full Access）
+              {settings.fullAccess && <span className="chip chip-danger !h-[17px] !px-1.5 !text-[9.5px]">已开启</span>}
+            </span>
+            <span className="mt-0.5 block text-[10.5px] leading-relaxed text-[var(--text-faint)]">
+              开启后 Build / Goal 下的写入文件、修改、批量修改、删除文件、运行命令与写入 Mod 全部直接执行，不再弹出任何审批卡片；
+              工作区路径沙箱、内核只读保护与 Mod 静态扫描仍然强制生效。Ask / Plan 始终只读，无法开启。
+            </span>
+          </span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={!!settings.fullAccess}
+            disabled={settings.chatMode === "ask" || settings.chatMode === "plan"}
+            title={settings.chatMode === "ask" || settings.chatMode === "plan" ? "Ask / Plan 为只读模式，切到 Build 或 Goal 后可开启" : "切换完全权限"}
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              void updateSettings({ fullAccess: !settings.fullAccess });
+            }}
+            className="relative mt-0.5 h-[20px] w-[36px] flex-shrink-0 rounded-full transition-colors duration-200 disabled:cursor-not-allowed disabled:opacity-40"
+            style={{
+              background: settings.fullAccess ? "linear-gradient(135deg,#ef4444,#dc2626)" : "rgba(255,255,255,0.1)",
+              boxShadow: settings.fullAccess ? "0 0 0 3px rgba(239,68,68,0.16)" : "inset 0 0 0 1px rgba(255,255,255,0.08)",
+            }}
+          >
+            <span className="absolute top-[3px] h-[14px] w-[14px] rounded-full bg-white shadow-sm transition-all duration-200" style={{ left: settings.fullAccess ? 19 : 3 }} />
+          </button>
+        </label>
+
+        <div className="my-2 h-px bg-[var(--border)]" />
+
+        {/* Self-modify auto apply */}
+        <label className="flex cursor-pointer items-start gap-2">
+          <input
+            type="checkbox"
+            className="mt-[3px] accent-[var(--accent)]"
+            checked={!!settings.selfModifyAutoApply}
+            onChange={(e) => void updateSettings({ selfModifyAutoApply: e.target.checked })}
+          />
+          <span className="min-w-0 flex-1">
+            <span className="block text-[11.5px] font-medium text-[var(--text-main)]">自修改自动应用（Mods）</span>
+            <span className="mt-0.5 block text-[10.5px] leading-relaxed text-[var(--text-faint)]">
+              关闭时 Agent 通过 write_mod 写出的 Mod 在通过静态校验与沙箱试运行后仍需你确认才安装；开启后校验通过即自动安装并热加载。
+              完全权限下写 Mod 同样直接生效。不可变内核与安全扫描不可关闭。
+            </span>
+          </span>
+        </label>
 
         <div className="my-2.5 h-px bg-[var(--border)]" />
 
@@ -493,6 +561,14 @@ export function SettingsPanel() {
         )}
       </div>
 
+      {/* Mods */}
+      <div className="mb-2 mt-4 flex items-center gap-2">
+        <Wrench size={13.5} className="text-[var(--accent-bright)]" />
+        <span className="section-label">Mods</span>
+        <span className="ml-auto text-[10.5px] text-[var(--text-faint)]">运行时自修改 · 强制安全边界</span>
+      </div>
+      <ModsPanel />
+
       {/* About & updates */}
       <div className="mb-2 mt-4 flex items-center gap-2">
         <RefreshCw size={13.5} className="text-[var(--accent-bright)]" />
@@ -503,43 +579,72 @@ export function SettingsPanel() {
           <span className="text-[12.5px] font-semibold text-[var(--text-main)]">
             Chaos X Code <span className="mono text-[11.5px] font-normal text-[var(--text-sub)]">v{appVersion}</span>
           </span>
-          {updateInfo?.hasUpdate ? (
-            <span className="chip chip-success !h-[18px] !px-1.5 !text-[10px]">可更新至 v{updateInfo.latestVersion}</span>
+          {updateInstalling ? (
+            <span className="chip chip-accent !h-[18px] !px-1.5 !text-[10px]">
+              {updateStage === "downloading"
+                ? `下载中 ${Math.round(updatePercent)}%`
+                : updateStage === "verifying"
+                  ? "校验中…"
+                  : updateStage === "downloaded"
+                    ? "待安装"
+                    : updateStage === "installing"
+                      ? "安装中…"
+                      : updateStage === "relaunching"
+                        ? "待重启…"
+                        : "更新中…"}
+            </span>
+          ) : updateInfo?.hasUpdate ? (
+            <span className="chip chip-success !h-[18px] !px-1.5 !text-[10px]">发现新版本 v{updateInfo.latestVersion}</span>
           ) : updateInfo ? (
             <span className="chip !h-[18px] !px-1.5 !text-[10px] !text-[#86efac]">已是最新</span>
           ) : null}
           <button
             type="button"
             className="btn btn-sm ml-auto"
-            disabled={updateChecking}
+            disabled={updateChecking || updateInstalling}
             onClick={() => {
               setUpdateModalOpen(true);
               void checkUpdate({ silent: true });
             }}
-            title="从 GitHub Releases 检查新版本"
+            title="从 GitHub Releases 检查新版本（应用内下载、静默安装、自动重启）"
           >
-            <RefreshCw size={13} className={updateChecking ? "spin" : ""} />
-            {updateChecking ? "检查中…" : "检查更新"}
+            <RefreshCw size={13} className={updateChecking || updateInstalling ? "spin" : ""} />
+            {updateInstalling
+              ? updateStage === "downloading"
+                ? `下载中 ${Math.round(updatePercent)}%`
+                : "更新中…"
+              : updateChecking
+                ? "检查中…"
+                : "检查更新"}
           </button>
         </div>
         <div className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-faint)]">
-          通过 GitHub Releases 检查新版本（仓库 HHH201416/chaos-x-code）；请求由 Rust 后端发出，不上传任何本地数据。
+          {updateInstalling
+            ? "应用内后台下载并校验签名与 SHA-256，随后静默安装并自动重启进入新版本；安装向导不会弹出。"
+            : updateInfo?.hasUpdate
+              ? "发现新版本：点击下方按钮在应用内后台下载、校验与静默安装，完成后自动重启。"
+              : updateInfo
+                ? "当前已是最新版本。点击“检查更新”可重新请求 latest.json。"
+                : "通过最新版 latest.json 检查更新（仓库 HHH201416/chaos-x-code）；安装包在应用内后台下载、校验与静默安装，完成后自动重启。"}
         </div>
         {updateError && (
-          <div className="mt-1.5 flex items-start gap-1.5 rounded-[8px] px-2 py-1.5 text-[10.5px] leading-snug" style={{ background: "var(--warning-soft)", border: "1px solid rgba(245,158,11,0.24)", color: "#fde68a" }}>
-            <TriangleAlert size={12} className="mt-[1px] flex-shrink-0 text-[#fcd34d]" />
-            <span>上次检查失败：{updateError}</span>
+          <div className="mt-1.5 flex items-start gap-1.5 rounded-[8px] px-2 py-1.5 text-[10.5px] leading-snug" style={{ background: "rgba(239,68,68,0.08)", border: "1px solid rgba(239,68,68,0.28)", color: "#fca5a5" }}>
+            <TriangleAlert size={12} className="mt-[1px] flex-shrink-0" />
+            <span>更新失败：{updateError}</span>
           </div>
         )}
-        {updateInfo?.hasUpdate && (
+        {updateInfo?.hasUpdate && !updateInstalling && (
           <button
             type="button"
             className="btn btn-primary btn-sm mt-2 w-full"
-            onClick={() => void startUpdateInstall()}
-            title="自动下载安装包并在后台静默安装，完成后自动重启应用"
+            onClick={() => {
+              setUpdateModalOpen(true);
+              void startUpdateInstall();
+            }}
+            title="自动下载安装包并后台静默安装，完成后自动重启应用"
           >
             <Download size={13} />
-            立即更新到 v{updateInfo.latestVersion}（自动下载 · 静默安装 · 自动重启）
+            安装更新到 v{updateInfo.latestVersion}（应用内下载 · 静默安装 · 自动重启）
           </button>
         )}
         <div className="mt-2 grid grid-cols-2 gap-2">

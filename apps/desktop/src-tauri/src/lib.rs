@@ -19,6 +19,9 @@ pub fn run() {
     let state = AppState::new().expect("初始化 Chaos X Code 失败：无法创建 .chaos 或打开数据库");
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
+        .manage(commands::update::UpdaterState::default())
         .manage(state)
         .setup(|app| {
             // Keep a typed handle so the window can be focused after launch.
@@ -65,6 +68,7 @@ pub fn run() {
             commands::agent::approval_decide,
             commands::agent::checkpoint_list,
             commands::agent::rollback,
+            commands::agent::plan_get,
             // terminal
             commands::terminal::run_command,
             commands::terminal::command_cancel,
@@ -82,10 +86,12 @@ pub fn run() {
             commands::settings::audit_list,
             commands::settings::logs_export,
             commands::settings::cache_clear,
-            // updates (GitHub Releases)
+            // updates (Tauri updater plugin + latest.json)
             commands::update::update_check,
-            commands::update::update_open,
+            commands::update::update_download,
             commands::update::update_install,
+            commands::update::update_relaunch,
+            commands::update::update_open,
             // v0.1.4: todos / knowledge / automations
             commands::features::todo_list,
             commands::features::todo_create,
@@ -98,6 +104,21 @@ pub fn run() {
             commands::features::automation_save,
             commands::features::automation_delete,
             commands::features::automation_mark_run,
+            // mods runtime + immutable kernel lock (v0.1.5)
+            commands::mods::mod_list,
+            commands::mods::mod_read,
+            commands::mods::mod_validate,
+            commands::mods::mod_save,
+            commands::mods::mod_delete,
+            commands::mods::mod_set_enabled,
+            commands::mods::mod_record_failure,
+            commands::mods::mod_record_success,
+            commands::mods::mod_reset_circuit,
+            commands::mods::mod_log,
+            commands::mods::mod_logs,
+            commands::mods::mod_history,
+            commands::mods::mod_rollback,
+            commands::mods::kernel_verify,
             // account & cloud sync
             commands::features::account_get,
             commands::features::account_register,

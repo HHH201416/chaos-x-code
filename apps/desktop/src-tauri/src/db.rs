@@ -106,6 +106,11 @@ CREATE TABLE IF NOT EXISTS tasks (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS plans (
+  thread_id TEXT PRIMARY KEY,
+  steps_json TEXT NOT NULL DEFAULT '[]',
+  updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS todos (
   id TEXT PRIMARY KEY,
   title TEXT NOT NULL,
@@ -189,6 +194,8 @@ fn seed(conn: &Connection) -> Result<(), String> {
         ("defaultModel", d.default_model.clone()),
         ("workbuddyConsent", d.workbuddy_consent.to_string()),
         ("networkHealthCheck", d.network_health_check.to_string()),
+        ("fullAccess", d.full_access.to_string()),
+        ("selfModifyAutoApply", d.self_modify_auto_apply.to_string()),
     ];
     for (k, v) in seeds {
         conn.execute(
@@ -235,6 +242,8 @@ pub fn get_settings(conn: &Connection) -> AppSettings {
         last_workspace_id: get_setting(conn, "lastWorkspaceId").filter(|s| !s.is_empty()),
         workbuddy_consent: b("workbuddyConsent", d.workbuddy_consent),
         network_health_check: b("networkHealthCheck", d.network_health_check),
+        full_access: b("fullAccess", d.full_access),
+        self_modify_auto_apply: b("selfModifyAutoApply", d.self_modify_auto_apply),
     }
 }
 
@@ -248,6 +257,8 @@ pub fn save_settings(conn: &Connection, s: &AppSettings) -> Result<(), String> {
     set_setting(conn, "lastWorkspaceId", s.last_workspace_id.as_deref().unwrap_or(""))?;
     set_setting(conn, "workbuddyConsent", if s.workbuddy_consent { "true" } else { "false" })?;
     set_setting(conn, "networkHealthCheck", if s.network_health_check { "true" } else { "false" })?;
+    set_setting(conn, "fullAccess", if s.full_access { "true" } else { "false" })?;
+    set_setting(conn, "selfModifyAutoApply", if s.self_modify_auto_apply { "true" } else { "false" })?;
     Ok(())
 }
 

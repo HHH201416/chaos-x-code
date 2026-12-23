@@ -60,9 +60,165 @@ pub fn relative_posix(root_canon: &Path, abs: &Path) -> String {
     }
 }
 
+/// Cross-platform absolute/logical path cleanup: strips `\\?\`, normalizes
+/// separators, resolves `.` / `..` lexically and keeps the drive/UNC prefix.
+fn logical_abs(raw: &str) -> Option<String> {
+    let s = raw.replace('\\', "/");
+    let s = s
+        .strip_prefix("//?/UNC/")
+        .map(|r| format!("//{}", r))
+        .or_else(|| s.strip_prefix("//?/").map(str::to_string))
+        .unwrap_or(s);
+    let (prefix, rest) = if s.len() >= 2 && s.as_bytes()[1] == b':' {
+        (format!("{}:", s[..1].to_ascii_uppercase()), &s[2..])
+    } else if let Some(r) = s.strip_prefix("//") {
+        ("//".to_string(), r)
+    } else {
+        return None;
+    };
+    let mut segs: Vec<&str> = Vec::new();
+    for seg in rest.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                segs.pop();
+            }
+            other => segs.push(other),
+        }
+    }
+    Some(if prefix == "//" {
+        format!("//{}", segs.join("/"))
+    } else if segs.is_empty() {
+        format!("{}/", prefix)
+    } else {
+        format!("{}/{}", prefix, segs.join("/"))
+    })
+}
+
+pub fn strip_verbatim_path(p: &Path) -> String {
+    let s = p.to_string_lossy().replace('\\', "/");
+    s.strip_prefix("//?/UNC/")
+        .map(|r| format!("//{}", r))
+        .or_else(|| s.strip_prefix("//?/").map(str::to_string))
+        .unwrap_or(s)
+}
+
+/// Converts a user/agent supplied path (relative or absolute) into a clean
+/// workspace-relative POSIX path. Absolute paths are accepted when they point
+/// inside the workspace — this is what the model naturally produces when it
+/// repeats the workspace root (e.g. `D:\AXI\entry\src`). Anything outside the
+/// workspace is rejected with a precise message.
+pub fn to_workspace_rel(root_canon: &Path, raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim().trim_matches('"');
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    let s = trimmed.replace('\\', "/");
+    let looks_abs = s.starts_with('/')
+        || (s.len() >= 2 && s.as_bytes()[1] == b':')
+        || s.starts_with("//");
+    if !looks_abs {
+        let mut segs: Vec<&str> = Vec::new();
+        for seg in s.split('/') {
+            match seg {
+                "" | "." => {}
+                ".." => return Err("路径越界：禁止使用 .. 访问工作区之外".into()),
+                other => segs.push(other),
+            }
+        }
+        return Ok(segs.join("/"));
+    }
+    let root_clean = strip_verbatim_path(root_canon);
+    let root_clean = root_clean.trim_end_matches('/').to_string();
+    let abs_clean = logical_abs(&s)
+        .ok_or_else(|| format!("路径格式无效：{}（请使用工作区相对路径或工作区内的绝对路径）", trimmed))?;
+    let abs_trim = abs_clean.trim_end_matches('/');
+    let inside = abs_trim.len() >= root_clean.len()
+        && abs_trim
+            .get(..root_clean.len())
+            .map(|p| p.eq_ignore_ascii_case(&root_clean))
+            .unwrap_or(false)
+        && (abs_trim.len() == root_clean.len() || abs_trim.as_bytes().get(root_clean.len()) == Some(&b'/'));
+    if inside {
+        let rel = abs_trim[root_clean.len()..].trim_matches('/');
+        return Ok(rel.to_string());
+    }
+    Err(format!(
+        "路径越界：{} 不在当前工作区 {} 内，请使用工作区内的路径",
+        trimmed, root_clean
+    ))
+}
+
+/// Returns a Chinese reason when a write target belongs to the immutable
+/// kernel or protected app state (`.chaos/`), which neither the Agent nor a
+/// mod may modify through file/command tools.
+pub fn protected_write_reason(rel: &str) -> Option<&'static str> {
+    let clean = rel.trim().replace('\\', "/");
+    let clean = clean.trim_start_matches("./");
+    let lower = clean.to_ascii_lowercase();
+    if lower == ".chaos" || lower.starts_with(".chaos/") {
+        return Some(
+            ".chaos 是受保护的应用配置 / Mod 目录，禁止通过文件工具写入；请使用设置面板、Mods 面板或专用工具",
+        );
+    }
+    if lower == "kernel.lock.json" || lower == "apps/desktop/kernel.lock.json" {
+        return Some("内核哈希锁定清单 kernel.lock.json 受保护，不允许 Agent 或 Mod 修改");
+    }
+    const PROTECTED_FILES: &[&str] = &[
+        "apps/desktop/src-tauri/src/main.rs",
+        "apps/desktop/src-tauri/src/lib.rs",
+        "apps/desktop/src-tauri/src/security/mod.rs",
+        "apps/desktop/src-tauri/src/security/paths.rs",
+        "apps/desktop/src-tauri/src/security/audit.rs",
+        "apps/desktop/src-tauri/src/security/vault.rs",
+        "apps/desktop/src-tauri/src/commands/agent.rs",
+        "apps/desktop/src-tauri/src/commands/mods.rs",
+        "apps/desktop/src-tauri/src/commands/update.rs",
+    ];
+    const PROTECTED_PREFIXES: &[&str] = &[
+        "apps/desktop/src/kernel/",
+        "apps/desktop/src-tauri/src/security/",
+    ];
+    if PROTECTED_FILES.iter().any(|f| lower == *f)
+        || PROTECTED_PREFIXES.iter().any(|p| lower.starts_with(p))
+    {
+        return Some(
+            "不可变内核文件受保护（主进程入口 / 安全扫描器 / 审批门 / 沙箱），Agent 与 Mod 均不能修改",
+        );
+    }
+    None
+}
+
+/// Commands must never touch the immutable kernel or protected mod/kernel
+/// files. Read-only inspection is available through read_file / list_files /
+/// grep instead, so any command referencing these targets is rejected.
+pub fn command_touches_protected(cmd: &str) -> Option<&'static str> {
+    let lower = cmd.to_ascii_lowercase().replace('\\', "/");
+    const TARGETS: &[&str] = &[
+        "src/kernel/",
+        "src-tauri/src/security",
+        "commands/agent.rs",
+        "commands/mods.rs",
+        "commands/update.rs",
+        "src-tauri/src/lib.rs",
+        "src-tauri/src/main.rs",
+        "kernel.lock.json",
+        ".chaos/mods",
+        "apps/desktop/src-tauri",
+        "apps/desktop/src/kernel",
+    ];
+    if TARGETS.iter().any(|t| lower.contains(t)) {
+        return Some("命令涉及不可变内核或受保护目录，已拒绝执行；如需查看请使用 read_file / list_files / grep");
+    }
+    None
+}
+
 /// Normalizes a user/agent supplied relative path and rejects any escape attempt
-/// (`..`, absolute paths, drive prefixes and symlinks pointing outside the workspace).
+/// (`..`, absolute paths outside the workspace, drive prefixes and symlinks
+/// pointing outside the workspace). Absolute paths inside the workspace are
+/// accepted and converted to relative paths.
 pub fn resolve_in_workspace(root_canon: &Path, rel: &str) -> Result<PathBuf, String> {
+    let rel = to_workspace_rel(root_canon, rel)?;
     let normalized = rel.trim().replace('\\', "/");
     if normalized.starts_with('/') {
         return Err("路径越界：只允许工作区内的相对路径".into());

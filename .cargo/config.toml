@@ -13,10 +13,21 @@
 # system winsqlite3.dll named libsqlite3.dll in this folder (git-ignored).
 [env]
 SQLITE3_LIB_DIR = { value = "apps/desktop/src-tauri/vendor/sqlite", relative = true }
+# tauri-plugin-updater pulls in `ring`, whose build script needs a C compiler.
+# Use the MSYS2 clang64 toolchain bundled on this machine; any standard clang/gcc
+# already on PATH works as well (these only act as defaults and can be overridden).
+CC_x86_64_pc_windows_gnu = "C:/Users/Andy/tools/msys64/clang64/bin/clang.exe"
+CXX_x86_64_pc_windows_gnu = "C:/Users/Andy/tools/msys64/clang64/bin/clang++.exe"
+AR_x86_64_pc_windows_gnu = "C:/Users/Andy/tools/msys64/clang64/bin/ar.exe"
 
 [target.x86_64-pc-windows-gnu]
 linker = "C:/Users/Andy/.rustup/toolchains/stable-x86_64-pc-windows-msvc/lib/rustlib/x86_64-pc-windows-msvc/bin/rust-lld.exe"
 rustflags = [
   "-C", "linker-flavor=ld.lld",
   "-C", "link-self-contained=yes",
+  # The bundled GNU sysroot omits a few import libraries required by newer
+  # windows-sys crates (ktmw32 for the updater/process plugins); place just
+  # those `.a` files in src-tauri/vendor/mingw-imports (git-ignored, populated
+  # by scripts/setup-mingw-imports.mjs or copied from MSYS2 mingw64/lib).
+  "-L", "native=vendor/mingw-imports",
 ]
