@@ -28,6 +28,8 @@ pub fn run() {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.set_title("Chaos X Code");
             }
+            // v0.1.6：后台自动云同步（5 秒防抖 + 离线队列 + 指数退避）。
+            commands::cloud::spawn_auto_sync(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -109,6 +111,7 @@ pub fn run() {
             commands::mods::mod_read,
             commands::mods::mod_validate,
             commands::mods::mod_save,
+            commands::mods::create_mod_dir,
             commands::mods::mod_delete,
             commands::mods::mod_set_enabled,
             commands::mods::mod_record_failure,
@@ -119,14 +122,22 @@ pub fn run() {
             commands::mods::mod_history,
             commands::mods::mod_rollback,
             commands::mods::kernel_verify,
-            // account & cloud sync
-            commands::features::account_get,
-            commands::features::account_register,
-            commands::features::account_login,
-            commands::features::account_logout,
-            commands::features::account_update_sync,
-            commands::features::sync_status,
-            commands::features::sync_now,
+            // 真实云同步（v0.1.6：华为云 chaos-x-server @ 113.44.38.81:3100）
+            commands::cloud::cloud_health,
+            commands::cloud::account_get,
+            commands::cloud::account_register,
+            commands::cloud::account_login,
+            commands::cloud::account_logout,
+            commands::cloud::cloud_me,
+            commands::cloud::cloud_refresh,
+            commands::cloud::cloud_register_device,
+            commands::cloud::cloud_devices,
+            commands::cloud::cloud_device_remove,
+            commands::cloud::sync_status,
+            commands::cloud::sync_now,
+            commands::cloud::cloud_resolve,
+            commands::cloud::cloud_delete_account,
+            commands::cloud::cloud_export,
         ])
         .run(tauri::generate_context!())
         .expect("Chaos X Code 运行时错误");

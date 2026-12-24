@@ -11,6 +11,33 @@ export function formatNumber(n: number): string {
   return String(n);
 }
 
+/** 云同步五种状态（未登录 / 同步中 / 已同步 / 离线 / 冲突）的统一展示元数据。 */
+export type CloudTone = "muted" | "accent" | "success" | "warning" | "danger";
+
+export interface CloudStatusMeta {
+  label: string;
+  tone: CloudTone;
+  textClass: string;
+  chipClass: string;
+  dotClass: string;
+}
+
+export function cloudStatusMeta(status: string | null | undefined): CloudStatusMeta {
+  switch (status) {
+    case "syncing":
+      return { label: "同步中", tone: "accent", textClass: "text-[#93c5fd]", chipClass: "chip chip-accent", dotClass: "bg-[#60a5fa]" };
+    case "synced":
+      return { label: "已同步", tone: "success", textClass: "text-[#86efac]", chipClass: "chip chip-success", dotClass: "bg-[var(--success)]" };
+    case "offline":
+      return { label: "离线", tone: "warning", textClass: "text-[#fcd34d]", chipClass: "chip chip-warning", dotClass: "bg-[var(--warning)]" };
+    case "conflict":
+      return { label: "冲突", tone: "danger", textClass: "text-[#fca5a5]", chipClass: "chip chip-danger", dotClass: "bg-[var(--danger)]" };
+    case "logged_out":
+    default:
+      return { label: "未登录", tone: "muted", textClass: "text-[var(--text-faint)]", chipClass: "chip", dotClass: "bg-white/25" };
+  }
+}
+
 export function formatTime(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";

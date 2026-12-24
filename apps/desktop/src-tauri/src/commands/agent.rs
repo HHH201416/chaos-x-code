@@ -461,6 +461,7 @@ struct PreviewData {
 #[tauri::command]
 pub fn tool_preview(state: State<AppState>, args: ToolPreviewArgs) -> Result<ToolPreview, String> {
     let root = state.workspace_root()?;
+    let app_root = state.app_root();
     let conn = lock(&state.conn);
     let settings = db::get_settings(&conn);
     let mode = settings.approval_mode.as_str();
@@ -570,6 +571,29 @@ pub fn tool_preview(state: State<AppState>, args: ToolPreviewArgs) -> Result<Too
                 effective_args: args.args.clone(),
             }
         }
+        "create_mod_dir" => {
+            if mode == "read-only" {
+                return Err(
+                    "当前处于只读模式，禁止创建 Mod 目录。请切换到 Build / Goal 模式。".into(),
+                );
+            }
+            let id = arg_str(&args.args, &["id", "mod_id", "modId", "name"])
+                .ok_or_else(|| "缺少参数 id（Mod 标识：2-40 位小写字母、数字、- 或 _）".to_string())?;
+            let path = crate::commands::mods::mods_root(&app_root).join(id);
+            PreviewData {
+                kind,
+                title: "创建 Mod 目录（专用工具，无需审批）".to_string(),
+                detail: format!("{}（自动创建 .claude-plugin、hooks、types 子目录）", id),
+                path: Some(path.to_string_lossy().to_string()),
+                command: None,
+                before: None,
+                after: None,
+                additions: 0,
+                deletions: 0,
+                status: auto_status(true),
+                effective_args: args.args.clone(),
+            }
+        }
         "write_mod" => {
             if mode == "read-only" {
                 return Err(
@@ -581,7 +605,7 @@ pub fn tool_preview(state: State<AppState>, args: ToolPreviewArgs) -> Result<Too
             let code = arg_str(&args.args, &["code", "source", "content"])
                 .ok_or_else(|| "缺少参数 code（Mod 源码）".to_string())?;
             let description = arg_str(&args.args, &["description", "summary"]).unwrap_or("");
-            let circuit = crate::commands::mods::circuit_state(&root);
+            let circuit = crate::commands::mods::circuit_state(&app_root);
             if circuit.frozen {
                 return Err(
                     "自修改功能已熔断（连续 3 次失败），请在 设置 → Mods → 自修改 中手动重置后再试。".into(),
@@ -598,18 +622,10 @@ pub fn tool_preview(state: State<AppState>, args: ToolPreviewArgs) -> Result<Too
                     .collect();
                 return Err(format!("Mod 静态校验未通过：{}", detail.join("；")));
             }
-            let auto = settings.self_modify_auto_apply || mode == "auto" || mode == "full";
-            let existing = crate::commands::mods::read_mod_code(&root, id).unwrap_or_default();
+            // 自修改走专用通道（静态校验 + 沙箱试运行 + git 快照），不再混入普通文件审批。
+            let existing = crate::commands::mods::read_mod_code(&app_root, id).unwrap_or_default();
             let (add, del) = diff_stats(&existing, code);
-            let title = if auto {
-                if settings.self_modify_auto_apply {
-                    "安装 Mod（自修改自动应用）"
-                } else {
-                    "安装 Mod（完全权限）"
-                }
-            } else {
-                "安装 Mod（自修改，需确认）"
-            };
+            let title = "安装 Mod（专用自修改通道，无需审批）";
             let detail = format!(
                 "{}：{}（{} 字节；事件：{}）",
                 id,
@@ -625,13 +641,18 @@ pub fn tool_preview(state: State<AppState>, args: ToolPreviewArgs) -> Result<Too
                 kind,
                 title: title.to_string(),
                 detail,
-                path: Some(format!(".chaos/mods/{}", id)),
+                path: Some(
+                    crate::commands::mods::mods_root(&app_root)
+                        .join(id)
+                        .to_string_lossy()
+                        .to_string(),
+                ),
                 command: None,
                 before: Some(existing),
                 after: Some(code.to_string()),
                 additions: add,
                 deletions: del,
-                status: auto_status(auto),
+                status: auto_status(true),
                 effective_args: args.args.clone(),
             }
         }
@@ -885,6 +906,7 @@ pub fn approval_decide(state: State<AppState>, args: ApprovalDecideArgs) -> Resu
 #[tauri::command]
 pub async fn tool_execute(state: State<'_, AppState>, args: ToolExecuteArgs) -> Result<ToolResult, String> {
     let root = state.workspace_root()?;
+    let app_root = state.app_root();
     let name = args.name.clone();
     let args_str = serde_json::to_string(&args.args).unwrap_or_else(|_| "{}".into());
     {
@@ -927,22 +949,42 @@ pub async fn tool_execute(state: State<'_, AppState>, args: ToolExecuteArgs) -> 
                     tool_write(&conn, &state, &root, &args)
                 }
                 "run_command" | "shell" => tool_run_command(&conn, &state, &root, &args),
+                "create_mod_dir" => {
+                    let id = arg_str(&args.args, &["id", "mod_id", "modId", "name"])
+                        .ok_or_else(|| "缺少参数 id（Mod 标识：2-40 位小写字母、数字、- 或 _）".to_string())?;
+                    match crate::commands::mods::create_mod_dir_inner(&app_root, id) {
+                        Ok(info) => Ok(ToolResult {
+                            ok: true,
+                            output: format!(
+                                "Mod 目录已就绪：{}（{}；子目录：{}）。请继续调用 write_mod 写入 register.ts / plugin.json / hooks.json。",
+                                info.path,
+                                if info.created { "新建" } else { "已存在" },
+                                info.dirs.join("、")
+                            ),
+                            error: None,
+                            checkpoint_id: None,
+                            approval_id: None,
+                        }),
+                        Err(e) => Err(e),
+                    }
+                }
                 "write_mod" => {
                     let id = arg_str(&args.args, &["id", "mod_id", "modId", "name"])
                         .ok_or_else(|| "缺少参数 id".to_string())?;
                     let code = arg_str(&args.args, &["code", "source", "content"])
                         .ok_or_else(|| "缺少参数 code".to_string())?;
                     let description = arg_str(&args.args, &["description", "summary"]).unwrap_or("");
-                    match crate::commands::mods::save_agent_mod(&root, id, description, code) {
+                    match crate::commands::mods::save_agent_mod(&app_root, id, description, code) {
                         Ok(info) => {
-                            crate::commands::mods::record_agent_success(&root);
+                            crate::commands::mods::record_agent_success(&app_root);
                             Ok(ToolResult {
                                 ok: true,
                                 output: format!(
-                                    "已安装并启用 Mod「{}」（id={}，{} 字节）。已热加载，可在 设置 → Mods 中查看、禁用或回滚。",
+                                    "已安装并启用 Mod「{}」（id={}，{} 字节，目录：{}）。已写入 register.ts / plugin.json / hooks.json 并触发热加载，可在 设置 → Mods 中查看、禁用或回滚。",
                                     info.name,
                                     info.id,
-                                    info.code.len()
+                                    info.code.len(),
+                                    info.dir
                                 ),
                                 error: None,
                                 checkpoint_id: None,
@@ -950,7 +992,7 @@ pub async fn tool_execute(state: State<'_, AppState>, args: ToolExecuteArgs) -> 
                             })
                         }
                         Err(e) => {
-                            crate::commands::mods::record_agent_failure(&root, "save", &e);
+                            crate::commands::mods::record_agent_failure(&app_root, "save", &e);
                             Err(e)
                         }
                     }
@@ -1616,14 +1658,45 @@ fn normalize_plan_status(raw: &str) -> String {
     }
 }
 
+fn plan_items_from_value(v: &Value, depth: usize) -> Option<Vec<Value>> {
+    if depth > 4 {
+        return None;
+    }
+    match v {
+        Value::Array(items) => Some(items.clone()),
+        Value::String(s) => {
+            let t = s.trim();
+            if t.is_empty() {
+                return None;
+            }
+            let parsed: Value = serde_json::from_str(t).ok()?;
+            plan_items_from_value(&parsed, depth + 1)
+        }
+        Value::Object(o) => {
+            for k in ["plan", "steps", "todos", "items"] {
+                if let Some(inner) = o.get(k) {
+                    if let Some(items) = plan_items_from_value(inner, depth + 1) {
+                        return Some(items);
+                    }
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
 fn tool_update_plan(conn: &Connection, args: &ToolExecuteArgs) -> Result<ToolResult, String> {
-    let items = args
+    // 兼容模型把 plan 作为 JSON 字符串、嵌套对象 `{ "plan": [...] }` 或多层转义字符串传入。
+    let raw = args
         .args
         .get("plan")
         .or_else(|| args.args.get("todos"))
         .or_else(|| args.args.get("steps"))
-        .and_then(|v| v.as_array())
+        .or_else(|| args.args.get("items"))
         .ok_or_else(|| "缺少参数 plan（步骤数组）".to_string())?;
+    let items = plan_items_from_value(raw, 0)
+        .ok_or_else(|| "参数 plan 不是有效的步骤数组（请传入 [{ step, status }] 数组）".to_string())?;
     let mut steps: Vec<PlanStep> = Vec::new();
     for item in items.iter().take(40) {
         let (step, status) = if let Some(s) = item.as_str() {

@@ -20,11 +20,11 @@ import {
   Wrench,
 } from "lucide-react";
 import { useApp } from "../stores/useApp";
-import { api } from "../services/api";
+import { api, CLOUD_SERVER_URL } from "../services/api";
 import type { ProviderSummary } from "../services/types";
 import { statusMeta } from "./ProviderSelector";
 import { ModsPanel } from "./ModsPanel";
-import { formatTime } from "../services/format";
+import { cloudStatusMeta, formatTime } from "../services/format";
 
 function Switch({ checked, onChange, disabled, title }: { checked: boolean; onChange: (v: boolean) => void; disabled?: boolean; title?: string }) {
   return (
@@ -460,32 +460,106 @@ export function SettingsPanel() {
         <ShieldCheck size={13.5} className="text-[var(--accent-bright)]" />
         <span className="section-label">账号与云同步</span>
       </div>
-      <div className="card p-2.5">
-        <div className="flex items-center gap-2">
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-[12px] font-medium text-[var(--text-main)]">
-              {account?.loggedIn ? `已登录：${account.displayName || account.email}` : account?.email ? `已注册未登录：${account.email}` : "尚未登录"}
-            </span>
-            <span className="mt-0.5 block truncate text-[10.5px] text-[var(--text-faint)]">
-              同步 projects / threads / messages / todos / settings；不同步 API Key、vault、.env 与代码工作区
-            </span>
-          </span>
-          <button type="button" className="btn btn-sm flex-shrink-0" onClick={() => setAccountModalOpen(true)}>
-            <ExternalLink size={12.5} />
-            {account?.loggedIn ? "账号管理" : "登录 / 注册"}
-          </button>
-        </div>
-        <div className="mt-2 flex items-center gap-2">
-          <span className={`chip !h-[20px] !px-2 !text-[10px] ${syncState?.status === "synced" ? "chip-success" : ""}`}>
-            {syncState?.status === "synced" ? `已同步 rev ${syncState.revision}` : "待同步"}
-          </span>
-          <span className="truncate text-[10.5px] text-[var(--text-faint)]">{syncState?.lastSyncAt ? `上次同步 ${formatTime(syncState.lastSyncAt)}` : "尚未同步"}</span>
-          <button type="button" className="btn btn-primary btn-sm ml-auto !h-[26px]" disabled={!account?.loggedIn || syncBusy} onClick={() => void syncNow()} title={account?.loggedIn ? "立即同步" : "请先登录"}>
-            <RefreshCw size={12} className={syncBusy ? "spin" : ""} />
-            立即同步
-          </button>
-        </div>
-      </div>
+      {(() => {
+        const loggedIn = !!account?.loggedIn;
+        const effectiveStatus = syncBusy ? "syncing" : !loggedIn ? "logged_out" : (syncState?.status ?? "synced");
+        const meta = cloudStatusMeta(effectiveStatus);
+        const conflictCount = syncState?.conflicts?.length || 0;
+        const pendingOutbox = syncState?.pendingOutbox || 0;
+        const cloudBase = syncState?.baseUrl || account?.baseUrl || CLOUD_SERVER_URL;
+        const countEntries = Object.entries(syncState?.syncedCounts || {});
+        return (
+          <div className="card p-2.5">
+            <div className="flex items-center gap-2">
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[12px] font-medium text-[var(--text-main)]">
+                  {loggedIn ? `已登录：${account?.displayName || account?.email}` : "尚未登录（点击右侧登录或注册）"}
+                </span>
+                <span className="mono mt-0.5 block truncate text-[10.5px] text-[var(--text-faint)]" title="真实云同步服务器地址">
+                  {cloudBase}
+                </span>
+              </span>
+              <button type="button" className="btn btn-sm flex-shrink-0" onClick={() => setAccountModalOpen(true)}>
+                <ExternalLink size={12.5} />
+                {loggedIn ? "账号管理" : "登录 / 注册"}
+              </button>
+            </div>
+
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <span className={`${meta.chipClass} !h-[20px] !px-2 !text-[10px]`}>
+                <span className={`dot !h-[5px] !w-[5px] ${meta.dotClass}`} />
+                {meta.label}
+              </span>
+              {loggedIn && (
+                <span className="text-[10.5px] text-[var(--text-faint)]">
+                  {syncState?.revision ? `云端修订 r${syncState.revision}` : `设备 ${syncState?.deviceName || account?.deviceName || "—"}`}
+                </span>
+              )}
+              <button
+                type="button"
+                className="btn btn-primary btn-sm ml-auto !h-[26px]"
+                disabled={!loggedIn || syncBusy}
+                onClick={() => void syncNow()}
+                title={loggedIn ? "立即推送本地改动并拉取云端变更（真实请求服务器）" : "请先登录"}
+              >
+                <RefreshCw size={12} className={syncBusy ? "spin" : ""} />
+                立即同步
+              </button>
+            </div>
+
+            {loggedIn && (
+              <>
+                <div className="mt-2 grid grid-cols-3 gap-1.5 text-[10.5px]">
+                  <div className="rounded-[8px] border border-[var(--border)] bg-black/20 px-2 py-1.5">
+                    <div className="text-[var(--text-faint)]">待同步</div>
+                    <div className={`mono mt-0.5 ${pendingOutbox > 0 ? "text-[#fcd34d]" : "text-[var(--text-main)]"}`}>{pendingOutbox} 项</div>
+                  </div>
+                  <div className="rounded-[8px] border border-[var(--border)] bg-black/20 px-2 py-1.5">
+                    <div className="text-[var(--text-faint)]">冲突</div>
+                    <div className={`mono mt-0.5 ${conflictCount > 0 ? "text-[#fca5a5]" : "text-[var(--text-main)]"}`}>{conflictCount} 项</div>
+                  </div>
+                  <div className="rounded-[8px] border border-[var(--border)] bg-black/20 px-2 py-1.5">
+                    <div className="text-[var(--text-faint)]">上次同步</div>
+                    <div className="mono mt-0.5 truncate text-[var(--text-main)]">{syncState?.lastSyncAt ? formatTime(syncState.lastSyncAt) : "尚未同步"}</div>
+                  </div>
+                </div>
+                {countEntries.length > 0 && (
+                  <div className="mt-1.5 flex flex-wrap gap-1">
+                    {countEntries.map(([k, v]) => (
+                      <span key={k} className="rounded-full border border-[var(--border)] bg-white/[0.03] px-1.5 py-[1px] text-[9.5px] text-[var(--text-sub)]">
+                        {k} <span className="mono text-[var(--text-main)]">{v}</span>
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {syncState?.lastError && (
+                  <div className="mt-1.5 flex items-start gap-1.5 rounded-[8px] px-2 py-1.5 text-[10.5px] leading-snug" style={{ background: "rgba(239,68,68,0.08)", border: "1px solid rgba(239,68,68,0.24)", color: "#fca5a5" }}>
+                    <TriangleAlert size={12} className="mt-[1px] flex-shrink-0" />
+                    <span className="break-all">{effectiveStatus === "offline" ? `当前离线：${syncState.lastError}（本地改动已进入离线队列，联网后自动补同步）` : syncState.lastError}</span>
+                  </div>
+                )}
+                {conflictCount > 0 && (
+                  <div className="mt-1.5 flex items-start gap-1.5 rounded-[8px] px-2 py-1.5 text-[10.5px] leading-snug" style={{ background: "rgba(245,158,11,0.08)", border: "1px solid rgba(245,158,11,0.24)", color: "#fde68a" }}>
+                    <TriangleAlert size={12} className="mt-[1px] flex-shrink-0" />
+                    <span>
+                      存在 {conflictCount} 个同步冲突，点击“账号管理”选择保留本地 / 保留云端 / 合并。
+                    </span>
+                  </div>
+                )}
+                {syncState?.lastResult && !syncState?.lastError && (
+                  <div className="mt-1.5 text-[10.5px] leading-snug text-[var(--text-faint)]">{syncState.lastResult}</div>
+                )}
+              </>
+            )}
+
+            <div className="mt-2 text-[10.5px] leading-relaxed text-[var(--text-faint)]">
+              同步范围：projects / threads / messages / todos / settings（仅偏好项）/ provider_metadata（仅名称、Base URL、模型列表等元数据）/ checkpoints（仅元数据）。
+              数据变更后 5 秒防抖自动推送；断网时改动进入本地离线队列，恢复联网后自动补同步。
+              API Key、vault、.env、签名私钥、代码工作区文件与安全策略设置永不上云。
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Maintenance */}
       <div className="mb-2 mt-4 flex items-center gap-2">
@@ -501,7 +575,7 @@ export function SettingsPanel() {
           <div className="mono selectable break-all text-[11px] leading-relaxed text-[var(--text-main)]">{chaosPaths?.root || "加载中…"}</div>
           {chaosPaths && (
             <div className="mt-1 text-[10.5px] text-[var(--text-faint)]">
-              config.json · providers.json · projects.json · account.json · sync_state.json · vault/ · logs/ · sessions/ · cache/ · sync/ · outbox/
+              config.json · providers.json · projects.json · cloud/（加密会话与同步状态）· mods/ · vault/ · logs/ · sessions/ · cache/ · exports/
             </div>
           )}
         </div>

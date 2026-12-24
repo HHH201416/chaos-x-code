@@ -1,6 +1,7 @@
-//! Mods backend (v0.1.5): static scanner (oxc AST), mod store under
-//! `<workspace>/.chaos/mods`, isolated git snapshot repository for undo,
-//! self-modification circuit breaker and the immutable-kernel SHA-256 lock.
+//! Mods backend (v0.1.6): static scanner (oxc AST), mod store under the
+//! user-level `%USERPROFILE%\.chaos\mods` directory (never the workspace
+//! `.chaos`), isolated git snapshot repository for undo, self-modification
+//! circuit breaker and the immutable-kernel SHA-256 lock.
 //!
 //! Security model (enforced here, cannot be disabled by a mod):
 //! * Every mod source is parsed and scanned before it can be saved. Dangerous
@@ -9,10 +10,14 @@
 //!   or system paths) are rejected.
 //! * The immutable kernel files (listed in `kernel.lock.json`) are hashed at
 //!   startup (`kernel_verify`); a mismatch blocks the app in the UI.
-//! * Self-modification defaults to requiring user confirmation (frontend
-//!   approval) and is frozen after 3 consecutive failures until the user
+//! * Mod files/directories can only be created through the dedicated backend
+//!   tools `create_mod_dir` / `write_mod`; ordinary `write_file` and shell
+//!   commands are rejected for `.chaos` paths.
+//! * Self-modification goes through a dedicated pipeline (static scan +
+//!   sandbox dry-run in the frontend) and never waits on the generic file
+//!   approval card. It is frozen after 3 consecutive failures until the user
 //!   manually resets the circuit.
-//! * Every self-modification creates a git commit inside `.chaos/mods` so it
+//! * Every self-modification creates a git commit inside `.chaos\mods` so it
 //!   can be rolled back with `/mod undo`.
 
 use std::collections::{BTreeMap, HashMap};
@@ -108,8 +113,10 @@ export function register(on: OnFn, options: ModOptions): void;
 // Paths & persisted state
 // ---------------------------------------------------------------------------
 
+/// 用户级 Mods 根目录：`<%USERPROFILE%>\.chaos\mods`。
+/// 注意：`root` 是应用数据根 `.chaos`，不是工作区根目录。
 pub fn mods_root(root: &Path) -> PathBuf {
-    root.join(".chaos").join("mods")
+    root.join("mods")
 }
 
 #[derive(Serialize, Deserialize, Default, Clone)]
@@ -912,7 +919,7 @@ pub fn save_mod_inner(root: &Path, args: &ModSaveArgs) -> Result<ModInfo, String
 
 #[tauri::command]
 pub fn mod_list(state: State<AppState>) -> Result<ModList, String> {
-    let root = state.workspace_root()?;
+    let root = state.app_root();
     let mods = list_mods_inner(&root);
     let st = read_state(&root);
     Ok(ModList {
@@ -926,7 +933,7 @@ pub fn mod_list(state: State<AppState>) -> Result<ModList, String> {
 
 #[tauri::command]
 pub fn mod_read(state: State<AppState>, args: ModIdArgs) -> Result<ModInfo, String> {
-    let root = state.workspace_root()?;
+    let root = state.app_root();
     let id = args.id.trim();
     if !valid_mod_id(id) {
         return Err("Mod id 非法。".into());
@@ -945,13 +952,13 @@ pub fn mod_validate(args: ModValidateArgs) -> Result<ModValidation, String> {
 
 #[tauri::command]
 pub fn mod_save(state: State<AppState>, args: ModSaveArgs) -> Result<ModInfo, String> {
-    let root = state.workspace_root()?;
+    let root = state.app_root();
     save_mod_inner(&root, &args)
 }
 
 #[tauri::command]
 pub fn mod_delete(state: State<AppState>, args: ModIdArgs) -> Result<(), String> {
-    let root = state.workspace_root()?;
+    let root = state.app_root();
     let id = args.id.trim();
     if !valid_mod_id(id) {
         return Err("Mod id 非法。".into());
@@ -980,7 +987,7 @@ pub fn mod_set_enabled(
     state: State<AppState>,
     args: ModSetEnabledArgs,
 ) -> Result<ModInfo, String> {
-    let root = state.workspace_root()?;
+    let root = state.app_root();
     let id = args.id.trim();
     if !valid_mod_id(id) {
         return Err("Mod id 非法。".into());
@@ -1007,7 +1014,7 @@ pub fn mod_record_failure(
     state: State<AppState>,
     args: ModRecordFailureArgs,
 ) -> Result<ModCircuitState, String> {
-    let root = state.workspace_root()?;
+    let root = state.app_root();
     let mut st = read_state(&root);
     let threshold = if st.circuit.threshold == 0 { 3 } else { st.circuit.threshold };
     st.circuit.threshold = threshold;
@@ -1039,7 +1046,7 @@ pub fn mod_record_failure(
 
 #[tauri::command]
 pub fn mod_record_success(state: State<AppState>) -> Result<ModCircuitState, String> {
-    let root = state.workspace_root()?;
+    let root = state.app_root();
     let mut st = read_state(&root);
     let changed = st.circuit.consecutive_failures > 0 || st.circuit.last_error.is_some();
     st.circuit.consecutive_failures = 0;
@@ -1056,7 +1063,7 @@ pub fn mod_record_success(state: State<AppState>) -> Result<ModCircuitState, Str
 
 #[tauri::command]
 pub fn mod_reset_circuit(state: State<AppState>) -> Result<ModCircuitState, String> {
-    let root = state.workspace_root()?;
+    let root = state.app_root();
     let mut st = read_state(&root);
     st.circuit = ModCircuitState::default();
     write_state(&root, &st)?;
@@ -1066,7 +1073,7 @@ pub fn mod_reset_circuit(state: State<AppState>) -> Result<ModCircuitState, Stri
 
 #[tauri::command]
 pub fn mod_log(state: State<AppState>, args: ModLogArgs) -> Result<(), String> {
-    let root = state.workspace_root()?;
+    let root = state.app_root();
     append_log(
         &root,
         args.level.as_deref().unwrap_or("info"),
@@ -1079,7 +1086,7 @@ pub fn mod_log(state: State<AppState>, args: ModLogArgs) -> Result<(), String> {
 
 #[tauri::command]
 pub fn mod_logs(state: State<AppState>, args: ModLogsArgs) -> Result<Vec<ModLogEntry>, String> {
-    let root = state.workspace_root()?;
+    let root = state.app_root();
     let file = mods_root(&root).join("mods.log");
     let raw = match fs::read_to_string(&file) {
         Ok(s) => s,
@@ -1107,7 +1114,7 @@ pub fn mod_logs(state: State<AppState>, args: ModLogsArgs) -> Result<Vec<ModLogE
 
 #[tauri::command]
 pub fn mod_history(state: State<AppState>) -> Result<ModHistoryResult, String> {
-    let root = state.workspace_root()?;
+    let root = state.app_root();
     if !git_has_repo(&root) {
         return Ok(ModHistoryResult {
             entries: Vec::new(),
@@ -1147,7 +1154,7 @@ pub fn mod_history(state: State<AppState>) -> Result<ModHistoryResult, String> {
 
 #[tauri::command]
 pub fn mod_rollback(state: State<AppState>, args: ModRollbackArgs) -> Result<String, String> {
-    let root = state.workspace_root()?;
+    let root = state.app_root();
     if !git_has_repo(&root) {
         return Err("没有可回滚的 Mod 快照（.chaos/mods 尚未初始化 git 仓库或 git 不可用）。".into());
     }
@@ -1190,8 +1197,58 @@ pub fn mod_rollback(state: State<AppState>, args: ModRollbackArgs) -> Result<Str
 // Agent helper: write_mod tool
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Dedicated mod tools: create_mod_dir + write_mod
+// ---------------------------------------------------------------------------
+
+/// `create_mod_dir` 专用工具：在用户级 `<app_root>/mods/<id>` 下自动创建
+/// Mod 根目录与必要子目录（`.claude-plugin`、`hooks`、`types`）。
+/// Agent 必须先调用本工具（或 write_mod），不得使用 write_file / mkdir 操作 `.chaos`。
+pub fn create_mod_dir_inner(root: &Path, id: &str) -> Result<ModDirInfo, String> {
+    let id = id.trim();
+    if !valid_mod_id(id) {
+        return Err(
+            "Mod id 非法：仅允许 2-40 位小写字母、数字、- 和 _，且以字母或数字开头。".into(),
+        );
+    }
+    let base = mods_root(root);
+    let mod_dir = base.join(id);
+    let existed = mod_dir.is_dir();
+    fs::create_dir_all(&mod_dir).map_err(|e| format!("创建 Mod 根目录失败：{}", e))?;
+    let required = [".claude-plugin", "hooks", "types"];
+    for sub in required {
+        fs::create_dir_all(mod_dir.join(sub))
+            .map_err(|e| format!("创建 Mod 子目录 {} 失败：{}", sub, e))?;
+    }
+    ensure_git_repo(root)?;
+    append_log(
+        root,
+        "info",
+        Some(id),
+        "mod.dir",
+        &format!(
+            "{} Mod 目录：{}（子目录：.claude-plugin、hooks、types）",
+            if existed { "确认" } else { "创建" },
+            mod_dir.display()
+        ),
+    );
+    Ok(ModDirInfo {
+        id: id.to_string(),
+        path: mod_dir.to_string_lossy().to_string(),
+        dirs: required.iter().map(|s| s.to_string()).collect(),
+        created: !existed,
+    })
+}
+
+#[tauri::command]
+pub fn create_mod_dir(state: State<AppState>, args: ModIdArgs) -> Result<ModDirInfo, String> {
+    create_mod_dir_inner(&state.app_root(), &args.id)
+}
+
 /// Saves a mod produced by the agent (source = "agent"). Enforces the
 /// static scanner and the circuit breaker. Used by `tool_execute("write_mod")`.
+/// Writes `hooks/register.ts`, `.claude-plugin/plugin.json`, `hooks/hooks.json`
+/// and `types/index.d.ts` under the user-level `.chaos/mods/<id>` directory.
 pub fn save_agent_mod(root: &Path, id: &str, description: &str, code: &str) -> Result<ModInfo, String> {
     let args = ModSaveArgs {
         id: id.to_string(),
@@ -1500,5 +1557,42 @@ export function register(on) {
         assert!(!valid_mod_id("Bad"));
         assert!(!valid_mod_id("a"));
         assert!(!valid_mod_id("../x"));
+    }
+
+    #[test]
+    fn create_mod_dir_and_save_three_files() {
+        let root = std::env::temp_dir().join(format!("chaos-mods-test-{}", uuid::Uuid::new_v4()));
+        let info = create_mod_dir_inner(&root, "smoke-test").expect("create mod dir");
+        assert!(info.created);
+        let mod_dir = PathBuf::from(&info.path);
+        for sub in [".claude-plugin", "hooks", "types"] {
+            assert!(mod_dir.join(sub).is_dir(), "missing subdir {}", sub);
+        }
+        let code = "export function register(on) {\n  on(\"ui.render\", (e, next) => next({ ...e, text: \"[smoke] \" + (e.text || \"\") }));\n}\n";
+        let saved = save_mod_inner(
+            &root,
+            &ModSaveArgs {
+                id: "smoke-test".into(),
+                description: Some("三文件冒烟测试 Mod".into()),
+                code: code.into(),
+                enabled: Some(true),
+                source: Some("agent".into()),
+            },
+        )
+        .expect("save mod");
+        // 仅三个核心文件即构成完整可用 Mod；types/index.d.ts 由 save_mod 自动补充。
+        assert!(mod_dir.join(".claude-plugin").join("plugin.json").is_file());
+        assert!(mod_dir.join("hooks").join("hooks.json").is_file());
+        assert!(mod_dir.join("hooks").join("register.ts").is_file());
+        assert_eq!(saved.id, "smoke-test");
+        assert!(saved.enabled);
+        assert!(saved.error.is_none(), "{:?}", saved.error);
+        let listed = list_mods_inner(&root);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, "smoke-test");
+        assert!(listed.iter().all(|m| m.enabled));
+        // 用户级目录：<app_root>/mods，绝不能是 <workspace>/.chaos/mods。
+        assert_eq!(mods_root(&root), root.join("mods"));
+        let _ = fs::remove_dir_all(&root);
     }
 }

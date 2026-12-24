@@ -510,7 +510,7 @@ export function ModsPanel() {
           <div className="mb-1.5 flex items-center gap-2">
             <span className="min-w-0 flex-1 text-[10.5px] leading-snug text-[var(--text-faint)]">
               {gitAvailable
-                ? "每次保存 / 删除 Mod 自动生成 Git 快照（.chaos/mods 独立仓库），可撤销任意一次自修改。"
+                ? "Mod 存放在用户级目录 %USERPROFILE%\\.chaos\\mods；每次保存 / 删除自动生成独立的 Git 快照，可撤销任意一次自修改。"
                 : "未检测到可用的 Git，无法生成快照与回滚。"}
             </span>
             <button type="button" className="btn btn-sm flex-shrink-0" disabled={!gitAvailable || working !== null} onClick={() => void doRollback()}>

@@ -158,7 +158,7 @@ pub fn protected_write_reason(rel: &str) -> Option<&'static str> {
     let lower = clean.to_ascii_lowercase();
     if lower == ".chaos" || lower.starts_with(".chaos/") {
         return Some(
-            ".chaos 是受保护的应用配置 / Mod 目录，禁止通过文件工具写入；请使用设置面板、Mods 面板或专用工具",
+            ".chaos 是受保护的应用配置目录，禁止通过 write_file / mkdir / shell 操作；Mod 文件请使用专用工具 create_mod_dir 与 write_mod（用户级目录 %USERPROFILE%\\.chaos\\mods）",
         );
     }
     if lower == "kernel.lock.json" || lower == "apps/desktop/kernel.lock.json" {
@@ -194,6 +194,12 @@ pub fn protected_write_reason(rel: &str) -> Option<&'static str> {
 /// grep instead, so any command referencing these targets is rejected.
 pub fn command_touches_protected(cmd: &str) -> Option<&'static str> {
     let lower = cmd.to_ascii_lowercase().replace('\\', "/");
+    // 任何命令都不得操作 .chaos（含工作区与用户级目录）；Mod 只能走 create_mod_dir / write_mod。
+    if lower.contains(".chaos") {
+        return Some(
+            "命令不得操作 .chaos 目录（受保护）；创建 Mod 请使用专用工具 create_mod_dir 与 write_mod，不要用 mkdir / cmd / shell 写入 .chaos",
+        );
+    }
     const TARGETS: &[&str] = &[
         "src/kernel/",
         "src-tauri/src/security",

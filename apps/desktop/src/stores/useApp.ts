@@ -7,6 +7,7 @@ import { testModInSandbox } from "../kernel/sandbox";
 import type {
   AccountInfo,
   AppSettings,
+  CloudResolveChoice,
   Approval,
   ApprovalMode,
   AuditLog,
@@ -245,8 +246,11 @@ interface AppState {
   registerAccount: (input: { email: string; password: string; displayName?: string }) => Promise<boolean>;
   loginAccount: (input: { email: string; password: string }) => Promise<boolean>;
   logoutAccount: () => Promise<void>;
-  updateSyncConfig: (input: { syncDir?: string; syncEndpoint?: string }) => Promise<void>;
-  syncNow: () => Promise<void>;
+  /** 真实执行 push（离线队列）+ pull（增量拉取）；silent=true 时不弹成功提示。 */
+  syncNow: (opts?: { silent?: boolean }) => Promise<void>;
+  resolveConflicts: (items: { collection: string; objectId: string; choice: CloudResolveChoice }[]) => Promise<boolean>;
+  deleteCloudAccount: (password: string) => Promise<boolean>;
+  exportCloudData: () => Promise<void>;
   openResource: (tab: "board" | "knowledge" | "plugins" | "automations") => void;
   closeResource: () => void;
   setAccountModalOpen: (open: boolean) => void;
@@ -261,6 +265,7 @@ interface AppState {
 // Module-level coordination (not rendered)
 const runs = new Map<string, RunCtx>(); // requestId -> ctx
 let updateProgressBound = false;
+let cloudStateBound = false;
 const threadRun = new Map<string, RunCtx>(); // threadId -> ctx (active)
 const approvalWaiters = new Map<string, { threadId: string; resolve: (r: { decision: Approval["status"]; modifiedArgs?: Record<string, unknown> }) => void }>();
 
@@ -573,10 +578,19 @@ export const useApp = create<AppState>((set, get) => {
         continue;
       }
 
-      // Self-modification preflight: static scan + sandbox dry run before the user is asked.
+      // 专用 Mod 工具 1：create_mod_dir 直接由后端在用户级 %USERPROFILE%\.chaos\mods\<id> 创建目录，
+      // 不走普通文件审批、不依赖工作区 `.chaos`。
+      if (name === "create_mod_dir") {
+        const r = await executeTool({ threadId, toolCallId: tc.id, name, toolArgs });
+        await appendMessage({ threadId, role: "tool", content: r.output, toolCallId: tc.id });
+        continue;
+      }
+
+      // 专用 Mod 工具 2（自修改专用通道）：静态校验 + 沙箱试运行通过后直接写入并热加载，
+      // 不进入普通文件审批、不等待审批卡（修复 Goal 模式下卡在“等待审批”的问题）。
       if (name === "write_mod") {
-        const modId = String(toolArgs.id || toolArgs.modId || toolArgs.name || "").trim() || "mod";
-        const code = String(toolArgs.code || toolArgs.source || "");
+        const modId = String(toolArgs.id || toolArgs.modId || toolArgs.mod_id || toolArgs.name || "").trim() || "mod";
+        const code = String(toolArgs.code || toolArgs.source || toolArgs.content || "");
         try {
           const validation = await api.modValidate(code);
           if (!validation.ok) {
@@ -593,9 +607,17 @@ export const useApp = create<AppState>((set, get) => {
           const message = errMsg(e);
           await api.modRecordFailure({ origin: "agent", stage: "preflight", error: message }).catch(() => undefined);
           setRecord(tc.id, { status: "error", error: message, finishedAt: now() });
-          await appendMessage({ threadId, role: "tool", content: `Mod 自修改预检失败：${message}。请修正代码后重试。`, toolCallId: tc.id });
+          await appendMessage({
+            threadId,
+            role: "tool",
+            content: `Mod 自修改预检失败：${message}。请修正代码后重新调用 write_mod（不要改用 write_file / mkdir / shell 操作 .chaos）。`,
+            toolCallId: tc.id,
+          });
           continue;
         }
+        const r = await executeTool({ threadId, toolCallId: tc.id, name, toolArgs });
+        await appendMessage({ threadId, role: "tool", content: r.output, toolCallId: tc.id });
+        continue;
       }
 
       // Preview + approval record (backend decides auto-approval by mode / whitelist)
@@ -886,7 +908,7 @@ export const useApp = create<AppState>((set, get) => {
   return {
     ready: false,
     previewMode: !api.isDesktop,
-    appVersion: "0.1.5",
+    appVersion: "0.1.6",
     chaosPaths: null,
 
     providers: [],
@@ -955,6 +977,19 @@ export const useApp = create<AppState>((set, get) => {
     clearDiffView: () => set({ activeDiff: null, gitDiffText: null }),
 
     init: async () => {
+      if (!cloudStateBound) {
+        cloudStateBound = true;
+        // 后端自动同步（5 秒防抖 / 离线退避 / 冲突变化）推送的实时状态。
+        api.onCloudState((next) => {
+          set({ syncState: next });
+          if (next.status === "logged_out") {
+            void api
+              .accountGet()
+              .then((acc) => set({ account: acc }))
+              .catch(() => undefined);
+          }
+        });
+      }
       if (!terminalOutputBound) {
         terminalOutputBound = true;
         api.onCommandOutput((e) => {
@@ -997,7 +1032,7 @@ export const useApp = create<AppState>((set, get) => {
           }
         }
         const model = prov ? (prov.models.some((m) => m.id === settings.defaultModel) ? settings.defaultModel : prov.defaultModel || prov.models[0]?.id || "") : "";
-        const info = await api.appInfo().catch(() => ({ version: "0.1.5", platform: "windows-x64", chaosRoot: paths.root }));
+        const info = await api.appInfo().catch(() => ({ version: "0.1.6", platform: "windows-x64", chaosRoot: paths.root }));
 
         set({
           chaosPaths: paths,
@@ -1016,7 +1051,7 @@ export const useApp = create<AppState>((set, get) => {
           automations,
           account,
           syncState,
-          appVersion: info.version || "0.1.5",
+          appVersion: info.version || "0.1.6",
           ready: true,
         });
 
@@ -1032,6 +1067,23 @@ export const useApp = create<AppState>((set, get) => {
         const firstThread = threads[0];
         if (firstThread) await get().selectThread(firstThread.id);
         void get().refreshAudits();
+        // v0.1.6：已登录时启动自动校验登录态（GET /api/auth/me）并执行一次增量同步（push + pull）。
+        if (get().account?.loggedIn) {
+          void (async () => {
+            try {
+              const verified = await api.cloudMe();
+              if (!verified.loggedIn) {
+                set({ account: verified, syncState: await api.syncStatus().catch(() => null) });
+                get().toast("warning", "云同步登录已失效", "请重新登录账号以继续同步");
+                return;
+              }
+              set({ account: verified });
+              await get().syncNow({ silent: true });
+            } catch {
+              /* 离线时保持本地状态，后台自动同步会继续按退避策略重试 */
+            }
+          })();
+        }
         // 启动后静默检查 GitHub 新版本；不打断当前操作，仅记录状态与提示。
         window.setTimeout(() => {
           void get().checkUpdate({ silent: true });
@@ -1809,8 +1861,9 @@ export const useApp = create<AppState>((set, get) => {
       try {
         const account = await api.accountRegister(input);
         set({ account });
-        get().toast("success", "注册成功", `已登录 ${account.email}`);
+        get().toast("success", "注册成功", `已登录 ${account.email}，正在同步本地数据…`);
         await get().refreshAccount();
+        window.setTimeout(() => void get().syncNow({ silent: true }), 150);
         return true;
       } catch (e) {
         get().toast("error", "注册失败", errMsg(e));
@@ -1821,8 +1874,9 @@ export const useApp = create<AppState>((set, get) => {
       try {
         const account = await api.accountLogin(input);
         set({ account });
-        get().toast("success", "登录成功", `欢迎回来，${account.displayName || account.email}`);
+        get().toast("success", "登录成功", `欢迎回来，${account.displayName || account.email}，正在拉取云端数据…`);
         await get().refreshAccount();
+        window.setTimeout(() => void get().syncNow({ silent: true }), 150);
         return true;
       } catch (e) {
         get().toast("error", "登录失败", errMsg(e));
@@ -1833,33 +1887,80 @@ export const useApp = create<AppState>((set, get) => {
       try {
         const account = await api.accountLogout();
         set({ account });
-        get().toast("info", "已退出登录", "本地会话与数据保持不变，可随时重新登录同步");
+        await get().refreshAccount();
+        get().toast("info", "已退出登录", "本地登录令牌已清除，本地数据与离线待同步队列保持不变");
       } catch (e) {
         get().toast("error", "退出登录失败", errMsg(e));
       }
     },
-    updateSyncConfig: async (input) => {
-      try {
-        const account = await api.accountUpdateSync(input);
-        set({ account });
-        await get().refreshAccount();
-        get().toast("success", "同步配置已保存");
-      } catch (e) {
-        get().toast("error", "保存同步配置失败", errMsg(e));
-      }
-    },
-    syncNow: async () => {
+    syncNow: async (opts) => {
       if (get().syncBusy) return;
       set({ syncBusy: true });
       try {
         const res = await api.syncNow();
         set({ syncState: res.state });
-        get().toast("success", "同步完成", res.message);
+        const st = res.state;
+        if (st.status === "logged_out") {
+          await get().refreshAccount();
+          get().toast("warning", "登录已失效", res.message || "请重新登录云同步账号");
+        } else if (st.status === "conflict") {
+          get().toast("warning", "存在同步冲突", res.message || "请在“账号与云同步”中处理冲突");
+        } else if (st.status === "offline") {
+          if (!opts?.silent) get().toast("warning", "当前离线", res.message || "无法连接云同步服务器，本地修改已保存在离线队列，联网后会自动补同步");
+        } else if (!res.ok) {
+          get().toast("warning", "同步未完全成功", res.message);
+        } else if (!opts?.silent) {
+          get().toast("success", "同步完成", res.message);
+        }
         await get().refreshAudits();
       } catch (e) {
         get().toast("error", "同步失败", errMsg(e));
+        await get().refreshAccount();
       } finally {
         set({ syncBusy: false });
+      }
+    },
+    resolveConflicts: async (items) => {
+      if (!items.length) return false;
+      set({ syncBusy: true });
+      try {
+        const res = await api.cloudResolve(items);
+        set({ syncState: res.state });
+        if (res.state.status === "logged_out") {
+          await get().refreshAccount();
+          get().toast("warning", "登录已失效", res.message || "请重新登录云同步账号");
+        } else if (res.ok) {
+          get().toast("success", "冲突已解决", res.message);
+        } else {
+          get().toast("warning", "冲突处理结果", res.message);
+        }
+        await get().refreshAudits();
+        return res.ok;
+      } catch (e) {
+        get().toast("error", "解决冲突失败", errMsg(e));
+        return false;
+      } finally {
+        set({ syncBusy: false });
+      }
+    },
+    deleteCloudAccount: async (password) => {
+      try {
+        const account = await api.cloudDeleteAccount(password);
+        set({ account });
+        await get().refreshAccount();
+        get().toast("success", "云端账号已删除", "云端个人数据已清除；本地数据仍保留在本机");
+        return true;
+      } catch (e) {
+        get().toast("error", "删除账号失败", errMsg(e));
+        return false;
+      }
+    },
+    exportCloudData: async () => {
+      try {
+        const res = await api.cloudExport();
+        get().toast("success", "已导出云端个人数据", res.path);
+      } catch (e) {
+        get().toast("error", "导出失败", errMsg(e));
       }
     },
     openResource: (tab) => set({ resourceOpen: true, resourceTab: tab }),

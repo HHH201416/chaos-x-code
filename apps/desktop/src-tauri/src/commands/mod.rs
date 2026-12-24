@@ -1,6 +1,7 @@
 //! Tauri command modules.
 
 pub mod agent;
+pub mod cloud;
 pub mod features;
 pub mod mods;
 pub mod providers;

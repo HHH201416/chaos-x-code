@@ -718,44 +718,67 @@ pub struct AutomationSaveArgs {
     pub enabled: Option<bool>,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+// ---------------------------------------------------------------------------
+// v0.1.6: 真实云同步（华为云 chaos-x-server @ 113.44.38.81:3100）
+// ---------------------------------------------------------------------------
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
-pub struct AccountInfo {
+pub struct CloudAccount {
     pub id: String,
     pub email: String,
     pub display_name: String,
+    pub username: String,
     pub created_at: String,
-    pub last_login_at: Option<String>,
     pub logged_in: bool,
-    pub sync_dir: String,
-    pub sync_endpoint: String,
+    pub base_url: String,
+    pub device_id: String,
+    pub device_name: String,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct AccountAuthArgs {
+pub struct CloudAuthArgs {
     pub email: String,
     pub password: String,
     pub display_name: Option<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudDeleteArgs {
+    pub password: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudConflict {
+    pub collection: String,
+    pub object_id: String,
+    pub detected_at: String,
+    /// 服务端当前对象：{ revision, updatedAt, deleted, payload }
+    pub server: serde_json::Value,
+    /// 本地对象：{ payload, updatedAt, deleted }
+    pub local: serde_json::Value,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncState {
+    /// logged_out | syncing | synced | offline | conflict
     pub status: String,
     pub last_sync_at: Option<String>,
     pub last_result: Option<String>,
+    pub last_error: Option<String>,
     pub revision: i64,
     pub synced_counts: serde_json::Value,
-    pub snapshot_path: String,
-    pub sync_dir: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AccountSyncArgs {
-    pub sync_dir: Option<String>,
-    pub sync_endpoint: Option<String>,
+    pub pending_outbox: i64,
+    pub conflicts: Vec<CloudConflict>,
+    pub base_url: String,
+    pub device_id: String,
+    pub device_name: String,
+    pub account_id: Option<String>,
+    pub last_attempt_at: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -764,6 +787,49 @@ pub struct SyncResult {
     pub ok: bool,
     pub message: String,
     pub state: SyncState,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudDevice {
+    pub id: String,
+    pub device_name: String,
+    pub platform: String,
+    pub last_seen_at: String,
+    pub created_at: String,
+    pub current: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudHealth {
+    pub ok: bool,
+    pub base_url: String,
+    pub version: String,
+    pub latency_ms: i64,
+    pub message: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudExportResult {
+    pub path: String,
+    pub bytes: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudResolveItem {
+    pub collection: String,
+    pub object_id: String,
+    /// local | remote | merge
+    pub choice: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudResolveArgs {
+    pub items: Vec<CloudResolveItem>,
 }
 
 // ---------------------------------------------------------------------------
@@ -826,6 +892,15 @@ pub struct ModValidation {
 #[serde(rename_all = "camelCase")]
 pub struct ModValidateArgs {
     pub code: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ModDirInfo {
+    pub id: String,
+    pub path: String,
+    pub dirs: Vec<String>,
+    pub created: bool,
 }
 
 #[derive(Deserialize)]

@@ -8,6 +8,7 @@ import {
   FileCode2,
   FilePenLine,
   FileText,
+  FolderPlus,
   FolderSearch,
   FolderTree,
   GitCommit,
@@ -57,6 +58,7 @@ const TOOL_ICONS: Record<string, typeof FileText> = {
   todo_write: ListChecks,
   rollback: RotateCcw,
   write_mod: Puzzle,
+  create_mod_dir: FolderPlus,
 };
 
 const STATUS_META: Record<ToolCallStatus, { label: string; icon: typeof Clock3; spin?: boolean }> = {
@@ -86,9 +88,28 @@ export function ToolCallCard(props: {
   const StIcon = st.icon;
   const label = TOOL_LABELS[props.name]?.label || props.name;
   const isWriteMod = props.name === "write_mod";
+  const isCreateModDir = props.name === "create_mod_dir";
+  const planCount = (() => {
+    let p: unknown = props.args.plan ?? props.args.todos ?? props.args.steps;
+    for (let d = 0; d < 4; d++) {
+      if (typeof p === "string") {
+        try {
+          p = JSON.parse(p);
+        } catch {
+          return 0;
+        }
+      } else if (p && typeof p === "object" && !Array.isArray(p)) {
+        const o = p as Record<string, unknown>;
+        p = o.plan ?? o.steps ?? o.todos ?? o.items;
+      } else break;
+    }
+    return Array.isArray(p) ? p.length : 0;
+  })();
   const target = isWriteMod
     ? `${String(props.args.id || "mod")}${props.args.description ? ` · ${String(props.args.description)}` : ""}（${String(props.args.code || "").length} 字节）`
-    : (props.args.path as string) ||
+    : isCreateModDir
+      ? `%USERPROFILE%\\.chaos\\mods\\${String(props.args.id || props.args.modId || "mod")}`
+      : (props.args.path as string) ||
       (props.args.file_path as string) ||
       (props.args.command as string) ||
       (props.args.pattern as string) ||
@@ -97,7 +118,7 @@ export function ToolCallCard(props: {
       (props.args.rev as string) ||
       (props.args.checkpoint_id as string) ||
       (Array.isArray(props.args.edits) ? `${props.args.edits.length} 处修改` : "") ||
-      (props.args.plan ? `${(props.args.plan as unknown[]).length} 个步骤` : "") ||
+      (planCount > 0 ? `${planCount} 个步骤` : "") ||
       "";
   const summary = target || (props.error ? String(props.error).slice(0, 80) : "点击展开参数与结果");
 

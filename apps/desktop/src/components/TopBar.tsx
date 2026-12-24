@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  AlertTriangle,
   Check,
   Cloud,
   CloudOff,
@@ -16,6 +17,8 @@ import {
 } from "lucide-react";
 import { useApp } from "../stores/useApp";
 import type { ChatMode } from "../services/types";
+import { CLOUD_SERVER_URL } from "../services/api";
+import { cloudStatusMeta } from "../services/format";
 import { ProviderSelector } from "./ProviderSelector";
 import { WorkspaceSwitcher } from "./WorkspaceSwitcher";
 import { LogoMark } from "./Logo";
@@ -73,7 +76,21 @@ export function TopBar() {
   const mode = MODES.find((m) => m.id === settings.chatMode) || MODES[1];
   const ModeIcon = mode.icon;
   const loggedIn = !!account?.loggedIn;
-  const syncLabel = syncBusy ? "同步中" : loggedIn ? (syncState?.status === "synced" ? "已同步" : "待同步") : "未登录";
+  const effectiveSyncStatus = syncBusy ? "syncing" : !loggedIn ? "logged_out" : (syncState?.status ?? "synced");
+  const syncMeta = cloudStatusMeta(effectiveSyncStatus);
+  const conflictCount = syncState?.conflicts?.length || 0;
+  const pendingOutbox = syncState?.pendingOutbox || 0;
+  const cloudBase = syncState?.baseUrl || account?.baseUrl || CLOUD_SERVER_URL;
+  const syncLabel = syncMeta.label;
+  const syncTitle = !loggedIn
+    ? "尚未登录，点击登录 / 注册并开启云同步"
+    : syncBusy
+      ? `正在同步到 ${cloudBase}…`
+      : syncMeta.tone === "danger"
+        ? `存在 ${conflictCount} 个同步冲突待处理（点击打开账号与同步面板）`
+        : syncMeta.tone === "warning"
+          ? `当前离线，无法连接 ${cloudBase}${pendingOutbox > 0 ? `；本地有 ${pendingOutbox} 项待同步，恢复联网后自动补同步` : "，恢复联网后自动重试"}（点击重试）`
+          : `已登录 ${account?.email || ""} · 服务器 ${cloudBase}${pendingOutbox > 0 ? ` · 待同步 ${pendingOutbox} 项` : ""}（点击立即同步）`;
   const updateBusy = updateChecking || updateInstalling;
   const updateStageText: Record<string, string> = {
     checking: "检查中…",
@@ -229,18 +246,34 @@ export function TopBar() {
               setAccountModalOpen(true);
               return;
             }
+            if (syncMeta.tone === "danger") {
+              setAccountModalOpen(true);
+              return;
+            }
             void syncNow();
           }}
-          title={loggedIn ? (syncBusy ? "正在同步…" : "点击立即同步到同步目录") : "尚未登录，点击登录 / 注册并开启同步"}
+          title={syncTitle}
           className="flex h-[32px] items-center gap-1.5 rounded-[10px] border border-[var(--border)] bg-white/[0.03] px-2 text-[11.5px] text-[var(--text-sub)] transition-colors hover:border-[var(--border-strong)] hover:bg-white/[0.06] hover:text-[var(--text-main)] active:scale-[0.96]"
         >
-          {loggedIn ? (
-            <Cloud size={14} className={syncState?.status === "synced" ? "text-[#86efac]" : "text-[#fcd34d]"} />
-          ) : (
+          {!loggedIn ? (
             <CloudOff size={14} className="text-[var(--text-faint)]" />
+          ) : effectiveSyncStatus === "syncing" ? (
+            <RefreshCw size={14} className={`spin ${syncMeta.textClass}`} />
+          ) : effectiveSyncStatus === "conflict" ? (
+            <AlertTriangle size={14} className={syncMeta.textClass} />
+          ) : effectiveSyncStatus === "offline" ? (
+            <CloudOff size={14} className={syncMeta.textClass} />
+          ) : (
+            <Cloud size={14} className={syncMeta.textClass} />
           )}
-          <span className="hidden lg:inline">{syncLabel}</span>
-          <span className={`h-[6px] w-[6px] rounded-full ${loggedIn ? (syncState?.status === "synced" ? "bg-[var(--success)]" : "bg-[var(--warning)]") : "bg-white/25"}`} />
+          <span className={`hidden lg:inline ${loggedIn ? syncMeta.textClass : ""}`}>{syncLabel}</span>
+          {loggedIn && conflictCount > 0 && effectiveSyncStatus === "conflict" && (
+            <span className="hidden text-[10px] font-medium text-[#fca5a5] xl:inline">{conflictCount}</span>
+          )}
+          {loggedIn && effectiveSyncStatus === "offline" && pendingOutbox > 0 && (
+            <span className="hidden text-[10px] text-[#fcd34d] xl:inline">待传 {pendingOutbox}</span>
+          )}
+          <span className={`h-[6px] w-[6px] rounded-full ${syncMeta.dotClass}`} />
         </button>
 
         <button

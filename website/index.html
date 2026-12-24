@@ -9,10 +9,10 @@
   <link rel="icon" href="favicon.ico" sizes="any" />
   <link rel="icon" type="image/png" href="assets/logo.png" />
   <link rel="apple-touch-icon" href="assets/icon-1024.png" />
-  <meta property="og:title" content="Chaos X Code v0.1.5" />
+  <meta property="og:title" content="Chaos X Code v0.1.6" />
   <meta property="og:description" content="Windows 桌面 AI 编程工作台与本地编码 Agent：Diff 审批、终端审批、检查点回滚、Rust 后端密钥托管。" />
   <meta property="og:image" content="assets/icon-1024.png" />
-  <link rel="stylesheet" href="styles.css?v=0.1.5" />
+  <link rel="stylesheet" href="styles.css?v=0.1.6" />
 </head>
 <body>
 
@@ -21,7 +21,7 @@
     <a class="brand" href="#top">
       <img src="assets/logo.svg" alt="Chaos X Code logo" />
       <span>Chaos X Code</span>
-      <span class="ver" data-release="version">v0.1.5</span>
+      <span class="ver" data-release="version">v0.1.6</span>
     </a>
     <nav class="nav-links" aria-label="主导航">
       <a href="#features">能力</a>
@@ -39,7 +39,7 @@
     <!-- Hero -->
     <section class="hero" aria-labelledby="hero-title">
       <div>
-        <span class="eyebrow"><span class="dot"></span> v0.1.5 正式发布 · Windows x64 · 本地优先</span>
+        <span class="eyebrow"><span class="dot"></span> v0.1.6 正式发布 · Windows x64 · 本地优先</span>
         <h1 id="hero-title">把 AI 编程装进<br />你的 Windows 桌面</h1>
         <p class="lede">
           Chaos X Code 是一个<strong>桌面 AI 编程工作台 + 本地编码 Agent</strong>：选择工作区、下达指令，模型通过工具读取代码、提出修改；
@@ -72,7 +72,7 @@
         <div class="window-bar">
           <img src="assets/logo.svg" alt="" />
           <span class="title">Chaos X Code</span>
-          <span class="tag">v0.1.5 · 应用内更新 + Mods</span>
+          <span class="tag">v0.1.6 · 真实云同步</span>
         </div>
         <div class="window-body">
           <div class="mock-col">
@@ -187,13 +187,13 @@
     <section id="download">
       <div class="section-head">
         <div class="kicker">Download</div>
-        <h2>下载 Chaos X Code <span class="mono" data-release="version" style="color:var(--accent-bright)">v0.1.5</span></h2>
+        <h2>下载 Chaos X Code <span class="mono" data-release="version" style="color:var(--accent-bright)">v0.1.6</span></h2>
         <p>Windows x64（Windows 10 1809+ / Windows 11）。安装包与绿色版二选一；开发者也可以通过 npm 一行命令获取。</p>
       </div>
       <div class="dl-grid">
         <div class="dl-card featured">
           <span class="badge">推荐 · 中文深色安装向导</span>
-          <h3>安装包 <span class="mono" style="font-size:12.5px;color:var(--text-sub)" data-release="setupName">ChaosXCode_Setup_v0.1.5.exe</span></h3>
+          <h3>安装包 <span class="mono" style="font-size:12.5px;color:var(--text-sub)" data-release="setupName">ChaosXCode_Setup_v0.1.6.exe</span></h3>
           <p class="sub">向导式安装，可选“完成后启动 Chaos X Code”与“打开 .chaos 配置目录”；支持静默安装 <code>/S</code>；卸载时可选保留 <code>.chaos</code> 数据。</p>
           <div class="size" data-release="setupSize">—</div>
           <a class="btn btn-primary" href="#" data-dl="setup">
@@ -344,6 +344,20 @@ chaos-x-code</pre>
       </div>
       <div>
         <div class="log-item">
+          <div class="v">v0.1.6<small>真实云同步</small></div>
+          <div>
+            <h4>真实云同步服务器 · 多设备数据一致 · 冲突解决 · 全中文回答 · Mods 与工具修复</h4>
+            <ul>
+              <li><b>真实云同步</b>：新增 Node.js + Express + SQLite 云端服务（<code>server/</code>），客户端登录 / 注册 / 推送 / 拉取全部请求真实服务器；数据变更后 5 秒防抖自动同步，启动自动校验会话并拉取最新数据，第二台设备登录同一账号即可获取项目、会话、消息、待办与偏好设置。</li>
+              <li><b>冲突处理与离线队列</b>：同一对象在两台设备被修改时记录冲突（<code>baseRevision</code> 校验），支持保留本地 / 保留云端 / 合并三种解决方式；断网时改动进入本地离线队列，恢复联网后自动补同步并指数退避重试。</li>
+              <li><b>安全与隐私</b>：Access / Refresh Token 由 Rust 后端 AES-256-GCM 加密保存在本机 <code>.chaos/cloud/</code>，界面与日志绝不回显明文；API Key、vault、.env、签名私钥、代码工作区文件与安全策略设置永不上云；服务端日志脱敏并支持导出个人数据与删除账号。</li>
+              <li><b>同步状态可视化</b>：顶部栏、状态栏与设置页统一展示 未登录 / 同步中 / 已同步 / 离线 / 冲突 五种状态，以及云端修订号、待同步数量、冲突数量、设备列表与上次同步结果。</li>
+              <li><b>全部中文回答</b>：在系统提示词最顶部加入最高优先级中文约束，模型思考与回答统一使用简体中文。</li>
+              <li><b>修复 Mods 自修改与工具调用</b>：Mods 目录统一为用户级 <code>%USERPROFILE%\.chaos\mods</code>，新增 <code>create_mod_dir</code> / <code>write_mod</code> 专用内部工具，不再被受保护目录与审批流阻塞；<code>update_plan</code> 兼容字符串化 / 乱序步骤参数，修复工具调用全部失败。</li>
+            </ul>
+          </div>
+        </div>
+        <div class="log-item">
           <div class="v">v0.1.5<small>更新与 Mods</small></div>
           <div>
             <h4>应用内一键自动更新 · 类 Claude Code Mods 系统 · 完全权限 · 会话自动滚动</h4>
@@ -455,6 +469,6 @@ chaos-x-code</pre>
 </footer>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<script src="download.js?v=0.1.5"></script>
+<script src="download.js?v=0.1.6"></script>
 </body>
 </html>

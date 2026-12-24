@@ -52,6 +52,12 @@ impl AppState {
     pub fn chain_paths(&self) -> ChaosPaths {
         compute_paths()
     }
+
+    /// 用户级应用数据根目录（`%USERPROFILE%\.chaos`）。Mods 等应用级自修改
+    /// 资产只写在这里，绝不写入工作区的 `.chaos`。
+    pub fn app_root(&self) -> PathBuf {
+        PathBuf::from(&self.paths.root)
+    }
 }
 
 /// Loads `.env` from the current directory, the executable's directory and

@@ -1,8 +1,9 @@
-import { Activity, Cloud, CloudOff, Cpu, GitBranch, Loader2, Puzzle, RefreshCw, ShieldAlert, Wifi, WifiOff, Zap } from "lucide-react";
+import { Activity, AlertTriangle, Cloud, CloudOff, Cpu, GitBranch, Loader2, Puzzle, RefreshCw, ShieldAlert, Wifi, WifiOff, Zap } from "lucide-react";
 import { useApp } from "../stores/useApp";
 import { useMods } from "../stores/useMods";
 import { ModSlot } from "./ModSlot";
-import { formatNumber } from "../services/format";
+import { cloudStatusMeta, formatNumber, formatTime } from "../services/format";
+import { CLOUD_SERVER_URL } from "../services/api";
 
 export function StatusBar() {
   const git = useApp((s) => s.git);
@@ -73,7 +74,33 @@ export function StatusBar() {
   }
 
   const loggedIn = !!account?.loggedIn;
-  const syncText = syncBusy ? "同步中…" : !loggedIn ? "未登录" : syncState?.status === "synced" ? `已同步${syncState.revision ? ` r${syncState.revision}` : ""}` : "待同步";
+  const effectiveSyncStatus = syncBusy ? "syncing" : !loggedIn ? "logged_out" : (syncState?.status ?? "synced");
+  const syncMeta = cloudStatusMeta(effectiveSyncStatus);
+  const conflictCount = syncState?.conflicts?.length || 0;
+  const pendingOutbox = syncState?.pendingOutbox || 0;
+  const cloudBase = syncState?.baseUrl || account?.baseUrl || CLOUD_SERVER_URL;
+  const syncText = (() => {
+    if (syncBusy || !loggedIn) return syncMeta.label;
+    if (effectiveSyncStatus === "conflict") return `冲突 ${conflictCount || "?"}`;
+    if (effectiveSyncStatus === "offline") return pendingOutbox > 0 ? `离线 · 待传 ${pendingOutbox}` : "离线";
+    if (effectiveSyncStatus === "synced") return `已同步${syncState?.revision ? ` r${syncState.revision}` : ""}${pendingOutbox > 0 ? ` · 待传 ${pendingOutbox}` : ""}`;
+    return syncMeta.label;
+  })();
+  const syncTitle = !loggedIn
+    ? "未登录：点击登录或注册账号，开启真实云同步"
+    : [
+        `云同步：${syncMeta.label}`,
+        `服务器 ${cloudBase}`,
+        `本机 ${syncState?.deviceName || account?.deviceName || "—"}`,
+        `待同步 ${pendingOutbox} 项${conflictCount > 0 ? ` · 冲突 ${conflictCount} 项` : ""}`,
+        syncState?.revision ? `云端修订 r${syncState.revision}` : "",
+        syncState?.lastSyncAt ? `上次同步 ${formatTime(syncState.lastSyncAt)}` : "尚未完成首次同步",
+        syncState?.lastResult || "",
+        syncState?.lastError ? `错误：${syncState.lastError}` : "",
+        effectiveSyncStatus === "conflict" ? "点击打开账号与同步面板处理冲突" : "点击立即同步（推送 + 拉取）",
+      ]
+        .filter(Boolean)
+        .join(" · ");
 
   // In-app updater stage label (check -> download -> verify -> install -> relaunch).
   const updateStageLabel: Record<string, string> = {
@@ -165,15 +192,25 @@ export function StatusBar() {
         <button
           type="button"
           className="flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[10.5px] transition-colors hover:bg-white/[0.06] hover:text-[var(--text-main)]"
-          title={loggedIn ? (syncState?.lastResult || "点击立即同步（projects / threads / messages / todos / settings）") : "未登录：点击登录或注册账号"}
+          title={syncTitle}
           onClick={() => {
-            if (!loggedIn) setAccountModalOpen(true);
+            if (!loggedIn || effectiveSyncStatus === "conflict") setAccountModalOpen(true);
             else void syncNow();
           }}
         >
-          {loggedIn ? <Cloud size={13} className={syncState?.status === "synced" ? "text-[#86efac]" : "text-[#fcd34d]"} /> : <CloudOff size={13} className="text-[var(--text-faint)]" />}
-          <span>{syncText}</span>
-          {syncBusy && <RefreshCw size={11} className="spin" />}
+          {!loggedIn ? (
+            <CloudOff size={13} className="text-[var(--text-faint)]" />
+          ) : effectiveSyncStatus === "syncing" ? (
+            <RefreshCw size={13} className={`spin ${syncMeta.textClass}`} />
+          ) : effectiveSyncStatus === "conflict" ? (
+            <AlertTriangle size={13} className={syncMeta.textClass} />
+          ) : effectiveSyncStatus === "offline" ? (
+            <CloudOff size={13} className={syncMeta.textClass} />
+          ) : (
+            <Cloud size={13} className={syncMeta.textClass} />
+          )}
+          <span className={loggedIn ? syncMeta.textClass : ""}>{syncText}</span>
+          {loggedIn && effectiveSyncStatus === "syncing" && <Loader2 size={11} className="spin" />}
         </button>
 
         {/* Mods & self-modify status */}

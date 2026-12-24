@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
-const VERSION = "0.1.5";
+const VERSION = "0.1.6";
 const GITHUB_OWNER_DEFAULT = "HHH201416";
 const SETUP_NAME = `ChaosXCode_Setup_v${VERSION}.exe`;
 const ZIP_NAME = "ChaosXCode-windows-x64.zip";
@@ -193,12 +193,13 @@ async function main() {
   const updaterNotes = [
     `Chaos X Code v${VERSION}`,
     "",
-    "• 应用内一键自动更新：检查更新 → 后台下载 → 校验签名与 SHA-256 → 静默安装 → 自动重启（与 AXIS 一致，不再跳转 GitHub 或手动下载）。",
-    "• 类 Claude Code 的 Mods 系统：运行时通过 Mod 修改提示词、工具调用与界面（prompt.before / tool.before / tool.after / permission.request / ui.render），支持 Agent 自修改、热加载、/mod 命令、Git 快照回滚与失败熔断。",
-    "• 强制安全边界：不可变内核（只读 + SHA-256 锁定 + 启动校验）、AST 静态扫描、iframe 沙箱试运行、审批门保护。",
-    "• Codex 风格完整工具集：read_file / list_files / grep / glob / search_code / view_image / fetch_url / git_* / update_plan / write_file / apply_patch / multi_edit / delete_file / run_command / rollback / write_mod；支持工作区内绝对路径。",
-    "• 完全权限（Full Access）：Build / Goal 下可一键关闭全部审批直接执行。",
-    "• 会话自动滚动：流式输出与新消息始终跟随到会话最底部，上滚后可点击「回到底部」。",
+    "• 真实云同步：登录 / 注册 / 推送 / 拉取全部直连云端服务器；数据变更后 5 秒防抖自动同步，启动自动校验会话并拉取，第二台设备登录同一账号即可获取项目、会话、消息、待办与偏好设置。",
+    "• 冲突解决与离线队列：同一对象在多设备被修改时记录冲突，支持保留本地 / 保留云端 / 合并；断网改动进入本地队列，恢复联网后自动补同步。",
+    "• 隐私边界：Token 经 AES-256-GCM 加密保存在本机 .chaos/cloud/；API Key、vault、.env、签名私钥、代码工作区文件与安全策略设置永不上云；服务端日志脱敏。",
+    "• 同步状态可视化：顶部栏、状态栏与设置页统一展示 未登录 / 同步中 / 已同步 / 离线 / 冲突 五态。",
+    "• 全中文回答：系统提示词顶部加入最高优先级简体中文约束。",
+    "• 修复 Mods 自修改与 update_plan：Mods 统一位于 %USERPROFILE%\\.chaos\\mods，新增 create_mod_dir / write_mod 内部工具；计划参数容错解析，修复工具调用全部失败。",
+    "• 延续：应用内一键自动更新、Mods 运行时、不可变内核、完全权限、Codex 风格工具集与会话自动滚动。",
   ].join("\n");
   const latest = {
     version: VERSION,

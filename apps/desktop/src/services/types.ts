@@ -409,31 +409,84 @@ export interface Automation {
   updatedAt: string;
 }
 
-export interface AccountInfo {
+// v0.1.6: 真实云同步（华为云 chaos-x-server @ http://113.44.38.81:3100）
+export interface CloudAccount {
   id: string;
   email: string;
   displayName: string;
+  username: string;
   createdAt: string;
-  lastLoginAt: string | null;
   loggedIn: boolean;
-  syncDir: string;
-  syncEndpoint: string;
+  baseUrl: string;
+  deviceId: string;
+  deviceName: string;
+}
+/** 兼容旧命名（等价于 CloudAccount）。 */
+export type AccountInfo = CloudAccount;
+
+export type CloudResolveChoice = "local" | "remote" | "merge";
+
+export interface CloudConflictSide {
+  revision?: number | null;
+  updatedAt?: string | null;
+  deleted?: boolean;
+  deviceId?: string | null;
+  payload: Record<string, unknown> | null;
+}
+
+export interface CloudConflict {
+  collection: string;
+  objectId: string;
+  detectedAt: string;
+  /** 服务端当前对象：{ revision, updatedAt, deleted, payload } */
+  server: CloudConflictSide;
+  /** 本地待推送对象：{ payload, updatedAt, deleted, baseRevision } */
+  local: CloudConflictSide & { baseRevision?: number | null };
 }
 
 export interface SyncState {
-  status: string;
+  /** logged_out | syncing | synced | offline | conflict */
+  status: "logged_out" | "syncing" | "synced" | "offline" | "conflict" | string;
   lastSyncAt: string | null;
   lastResult: string | null;
+  lastError: string | null;
   revision: number;
   syncedCounts: Record<string, number>;
-  snapshotPath: string;
-  syncDir: string;
+  pendingOutbox: number;
+  conflicts: CloudConflict[];
+  baseUrl: string;
+  deviceId: string;
+  deviceName: string;
+  accountId: string | null;
+  lastAttemptAt: string | null;
 }
 
 export interface SyncResult {
   ok: boolean;
   message: string;
   state: SyncState;
+}
+
+export interface CloudDevice {
+  id: string;
+  deviceName: string;
+  platform: string;
+  lastSeenAt: string;
+  createdAt: string;
+  current: boolean;
+}
+
+export interface CloudHealth {
+  ok: boolean;
+  baseUrl: string;
+  version: string;
+  latencyMs: number;
+  message: string;
+}
+
+export interface CloudExportResult {
+  path: string;
+  bytes: number;
 }
 
 // ---------- v0.1.5: plan, Mods runtime & immutable kernel lock ----------

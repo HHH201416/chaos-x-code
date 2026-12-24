@@ -3,7 +3,11 @@
 import { call, isTauriRuntime, onEvent } from "./bridge";
 import { mockApi } from "./mock";
 import type {
-  AccountInfo,
+  CloudAccount,
+  CloudDevice,
+  CloudExportResult,
+  CloudHealth,
+  CloudResolveChoice,
   AppSettings,
   Approval,
   AuditLog,
@@ -48,6 +52,9 @@ import type {
 } from "./types";
 
 export const isDesktop = isTauriRuntime();
+
+/** 华为云同步服务器地址（与 Rust 后端 DEFAULT_CLOUD_BASE_URL 保持一致）。 */
+export const CLOUD_SERVER_URL = "http://113.44.38.81:3100";
 
 type ProviderEvt =
   | { type: "chunk"; requestId: string; delta: string; reasoning?: string }
@@ -401,27 +408,69 @@ export const api = {
     return isDesktop ? call("automation_mark_run", { id }) : mockApi.automationMarkRun(id);
   },
 
-  // ---------- account & cloud sync ----------
-  accountGet(): Promise<AccountInfo> {
+  // ---------- 账号与云同步（真实华为云 chaos-x-server @ 113.44.38.81:3100） ----------
+  cloudHealth(): Promise<CloudHealth> {
+    return isDesktop ? call("cloud_health") : mockApi.cloudHealth();
+  },
+  /** 读取本机登录态（Token 加密保存在 %USERPROFILE%\.chaos\cloud\session.json，不回显）。 */
+  accountGet(): Promise<CloudAccount> {
     return isDesktop ? call("account_get") : mockApi.accountGet();
   },
-  accountRegister(args: { email: string; password: string; displayName?: string }): Promise<AccountInfo> {
+  accountRegister(args: { email: string; password: string; displayName?: string }): Promise<CloudAccount> {
     return isDesktop ? call("account_register", args) : mockApi.accountRegister(args);
   },
-  accountLogin(args: { email: string; password: string }): Promise<AccountInfo> {
+  accountLogin(args: { email: string; password: string }): Promise<CloudAccount> {
     return isDesktop ? call("account_login", args) : mockApi.accountLogin(args);
   },
-  accountLogout(): Promise<AccountInfo> {
+  accountLogout(): Promise<CloudAccount> {
     return isDesktop ? call("account_logout") : mockApi.accountLogout();
   },
-  accountUpdateSync(args: { syncDir?: string; syncEndpoint?: string }): Promise<AccountInfo> {
-    return isDesktop ? call("account_update_sync", args) : mockApi.accountUpdateSync(args);
+  /** GET /api/auth/me：启动时校验登录态并刷新账号资料。 */
+  cloudMe(): Promise<CloudAccount> {
+    return isDesktop ? call("cloud_me") : mockApi.cloudMe();
+  },
+  cloudRefresh(): Promise<CloudAccount> {
+    return isDesktop ? call("cloud_refresh") : mockApi.cloudRefresh();
+  },
+  cloudDevices(): Promise<CloudDevice[]> {
+    return isDesktop ? call("cloud_devices") : mockApi.cloudDevices();
+  },
+  cloudDeviceRegister(): Promise<CloudDevice> {
+    return isDesktop ? call("cloud_device_register") : mockApi.cloudDeviceRegister();
+  },
+  cloudDeviceRemove(id: string): Promise<void> {
+    return isDesktop ? call("cloud_device_remove", { id }) : mockApi.cloudDeviceRemove(id);
   },
   syncStatus(): Promise<SyncState> {
     return isDesktop ? call("sync_status") : mockApi.syncStatus();
   },
+  /** 真实执行 push（离线队列）+ pull（增量拉取）。 */
   syncNow(): Promise<SyncResult> {
     return isDesktop ? call("sync_now") : mockApi.syncNow();
+  },
+  /** 解决冲突：choice = local（保留本地）/ remote（保留云端）/ merge（合并）。 */
+  cloudResolve(items: { collection: string; objectId: string; choice: CloudResolveChoice }[]): Promise<SyncResult> {
+    return isDesktop ? call("cloud_resolve", { items }) : mockApi.cloudResolve(items);
+  },
+  cloudDeleteAccount(password: string): Promise<CloudAccount> {
+    return isDesktop ? call("cloud_delete_account", { password }) : mockApi.cloudDeleteAccount(password);
+  },
+  cloudExport(): Promise<CloudExportResult> {
+    return isDesktop ? call("cloud_export") : mockApi.cloudExport();
+  },
+  /** 订阅后端主动推送的同步状态（5 秒防抖自动同步 / 离线退避 / 冲突变化）。 */
+  onCloudState(handler: (state: SyncState) => void): () => void {
+    if (!isDesktop) return () => {};
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    void onEvent<SyncState>("cloud://sync-state", (s) => handler(s)).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      if (unlisten) unlisten();
+    };
   },
 
   auditList(limit = 50): Promise<AuditLog[]> {

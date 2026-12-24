@@ -2,7 +2,12 @@
 // runtime (e.g. `npm run dev` opened in a normal browser) so the interface can be
 // reviewed without the desktop shell. The real desktop app always talks to Rust.
 import type {
-  AccountInfo,
+  CloudAccount,
+  CloudConflict,
+  CloudDevice,
+  CloudExportResult,
+  CloudHealth,
+  CloudResolveChoice,
   AppSettings,
   Approval,
   Automation,
@@ -90,15 +95,23 @@ const state = {
   todos: [] as Todo[],
   notes: [] as KnowledgeNote[],
   automations: [] as Automation[],
-  account: null as (AccountInfo & { password?: string }) | null,
+  account: null as CloudAccount | null,
+  cloudAccounts: [] as (CloudAccount & { password: string })[],
+  cloudDevices: [] as CloudDevice[],
   sync: {
-    status: "idle",
+    status: "logged_out",
     lastSyncAt: null,
     lastResult: null,
+    lastError: null,
     revision: 0,
     syncedCounts: {},
-    snapshotPath: "C:////Users////Andy////.chaos////sync////snapshot.json",
-    syncDir: "C:////Users////Andy////.chaos////sync",
+    pendingOutbox: 0,
+    conflicts: [],
+    baseUrl: "http://113.44.38.81:3100",
+    deviceId: "mock-device-preview",
+    deviceName: "预览设备",
+    accountId: null,
+    lastAttemptAt: null,
   } as SyncState,
   audits: [] as AuditLog[],
   chatTimers: new Map<string, number>(),
@@ -512,7 +525,7 @@ export const mockApi = {
         kind: "write_mod",
         title: auto ? "安装 Mod（自修改自动应用）" : "安装 Mod（自修改，需确认）",
         detail: `${id}：${String(args.args.description || "未命名 Mod")}（${code.length} 字节；事件：${v.events.join("、") || "无钩子"}）`,
-        path: `.chaos/mods/${id}`,
+        path: `C:\\Users\\Andy\\.chaos\\mods\\${id}`,
         command: null,
         diff: null,
         beforeContent: existing?.code || "",
@@ -614,9 +627,33 @@ export const mockApi = {
     if (args.name === "grep" || args.name === "glob") return { ok: true, output: Object.keys(SAMPLE_FILES).join("\n"), error: null, checkpointId: null, approvalId: null };
     if (args.name === "view_image") return { ok: true, output: `已检查图像：${String(args.args.path || "")}\n格式：PNG\n尺寸：640×480\n大小：1024 字节`, error: null, checkpointId: null, approvalId: null };
     if (args.name === "fetch_url" || args.name === "web_fetch") return { ok: true, output: `URL: ${String(args.args.url || "")}\nHTTP 200（预览模式模拟）`, error: null, checkpointId: null, approvalId: null };
+    if (args.name === "create_mod_dir") {
+      const id = String(args.args.id || args.args.modId || args.args.name || "my-mod");
+      state.modLogs.push({ at: now(), level: "info", modId: id, event: "mod.dir", message: `创建 Mod 目录：C:\\Users\\Andy\\.chaos\\mods\\${id}` });
+      return { ok: true, output: `Mod 目录已就绪：C:\\Users\\Andy\\.chaos\\mods\\${id}（新建；子目录：.claude-plugin、hooks、types）。请继续调用 write_mod 写入 register.ts / plugin.json / hooks.json。`, error: null, checkpointId: null, approvalId: null };
+    }
     if (args.name === "update_plan" || args.name === "todo_write") {
-      const items = (args.args.plan as Array<{ step?: string; title?: string; status?: string }> | undefined) || [];
-      const steps: PlanStep[] = items.map((i) => ({ step: String(i.step || i.title || ""), status: String(i.status || "pending") }));
+      let rawPlan: unknown = args.args.plan ?? args.args.todos ?? args.args.steps ?? args.args.items;
+      // 兼容模型把 plan 作为 JSON 字符串 / 嵌套对象传入的情况（与后端解析保持一致）。
+      for (let depth = 0; depth < 4; depth++) {
+        if (typeof rawPlan === "string") {
+          try {
+            rawPlan = JSON.parse(rawPlan);
+          } catch {
+            rawPlan = [];
+          }
+        } else if (rawPlan && typeof rawPlan === "object" && !Array.isArray(rawPlan)) {
+          const obj = rawPlan as Record<string, unknown>;
+          rawPlan = obj.plan ?? obj.steps ?? obj.todos ?? obj.items ?? [];
+        } else {
+          break;
+        }
+      }
+      const items = Array.isArray(rawPlan) ? (rawPlan as Array<{ step?: string; title?: string; content?: string; status?: string }>) : [];
+      const steps: PlanStep[] = items.map((i) => ({
+        step: String(i.step || i.title || i.content || ""),
+        status: String(i.status || "pending"),
+      })).filter((s) => s.step);
       state.plans[args.threadId] = steps;
       return { ok: true, output: `计划已更新（${steps.length} 步）`, error: null, checkpointId: null, approvalId: null };
     }
@@ -625,20 +662,21 @@ export const mockApi = {
       return { ok: true, output: `模拟执行: ${cmd}\n（浏览器预览模式不会真正执行命令）`, error: null, checkpointId: null, approvalId: args.approvalId || null };
     }
     if (args.name === "write_mod") {
+      // 自修改专用通道：静态校验通过即直接安装并热加载，不等待普通审批。
       const id = String(args.args.id || "");
       const code = String(args.args.code || "");
       const description = String(args.args.description || "");
-      const approval = state.approvals.find((a) => a.id === args.approvalId && a.kind === "write_mod");
-      if (!approval || (approval.status !== "approved" && approval.status !== "modified")) {
-        return { ok: false, output: "", error: "操作未获批准，已拒绝执行", checkpointId: null, approvalId: null };
+      if (state.modCircuit.frozen) {
+        return { ok: false, output: "", error: "自修改功能已熔断（连续 3 次失败），请在 设置 → Mods → 自修改 中手动重置后再试。", checkpointId: null, approvalId: null };
       }
-      approval.status = "used";
+      const v = await this.modValidate(code);
+      if (!v.ok) return { ok: false, output: "", error: "Mod 静态校验未通过：" + v.issues.map((i) => i.message).join("；"), checkpointId: null, approvalId: null };
       const info: ModInfo = {
         id,
         name: id,
         description,
         version: "1.0.0",
-        dir: `C:\\demo\\aurora-notes\\.chaos\\mods\\${id}`,
+        dir: `C:\\Users\\Andy\\.chaos\\mods\\${id}`,
         entry: "hooks/register.ts",
         code,
         enabled: true,
@@ -750,7 +788,7 @@ export const mockApi = {
     const mods = [...state.mods];
     return {
       mods,
-      modsRoot: "C:\\demo\\aurora-notes\\.chaos\\mods",
+      modsRoot: "C:\\Users\\Andy\\.chaos\\mods",
       circuit: { ...state.modCircuit },
       gitAvailable: true,
       signature: mods.map((m) => `${m.id}:${m.hash}:${m.enabled}`).join("|"),
@@ -793,7 +831,7 @@ export const mockApi = {
       name: existing?.name || args.id,
       description: args.description || existing?.description || "自定义 Mod",
       version: "1.0.0",
-      dir: `C:\\demo\\aurora-notes\\.chaos\\mods\\${args.id}`,
+      dir: `C:\\Users\\Andy\\.chaos\\mods\\${args.id}`,
       entry: "hooks/register.ts",
       code: args.code,
       enabled: args.enabled ?? existing?.enabled ?? true,
@@ -962,67 +1000,186 @@ export const mockApi = {
     a.lastRunAt = now();
     return a;
   },
-  async accountGet(): Promise<AccountInfo> {
-    if (!state.account) {
-      return { id: "", email: "", displayName: "", createdAt: "", lastLoginAt: null, loggedIn: false, syncDir: state.sync.syncDir, syncEndpoint: "" };
-    }
-    const { password: _p, ...info } = state.account;
-    return info;
+  async cloudHealth(): Promise<CloudHealth> {
+    return {
+      ok: true,
+      baseUrl: "http://113.44.38.81:3100",
+      version: "0.1.6",
+      latencyMs: 8,
+      message: "预览模式：未连接真实服务器；桌面端会请求 http://113.44.38.81:3100/api/health",
+    };
   },
-  async accountRegister(args: { email: string; password: string; displayName?: string }): Promise<AccountInfo> {
-    if (state.account) throw new Error("本机已存在账号，请直接登录");
-    state.account = {
+  async accountGet(): Promise<CloudAccount> {
+    if (!state.account) {
+      return {
+        id: "",
+        email: "",
+        displayName: "",
+        username: "",
+        createdAt: "",
+        loggedIn: false,
+        baseUrl: state.sync.baseUrl,
+        deviceId: state.sync.deviceId,
+        deviceName: state.sync.deviceName,
+      };
+    }
+    return { ...state.account };
+  },
+  async accountRegister(args: { email: string; password: string; displayName?: string }): Promise<CloudAccount> {
+    const email = args.email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) throw new Error("请输入有效的邮箱地址");
+    if (args.password.length < 6) throw new Error("密码长度需为 6-128 位");
+    if (state.cloudAccounts.some((a) => a.email === email)) throw new Error("该邮箱已注册，请直接登录");
+    const nowIso = now();
+    const acc: CloudAccount & { password: string } = {
       id: uid(),
-      email: args.email.trim().toLowerCase(),
-      displayName: args.displayName?.trim() || args.email.split("@")[0],
-      createdAt: now(),
-      lastLoginAt: now(),
+      email,
+      displayName: args.displayName?.trim() || email.split("@")[0],
+      username: args.displayName?.trim() || email.split("@")[0],
+      createdAt: nowIso,
       loggedIn: true,
-      syncDir: state.sync.syncDir,
-      syncEndpoint: "",
+      baseUrl: state.sync.baseUrl,
+      deviceId: state.sync.deviceId,
+      deviceName: state.sync.deviceName,
       password: args.password,
     };
-    return this.accountGet();
-  },
-  async accountLogin(args: { email: string; password: string }): Promise<AccountInfo> {
-    if (!state.account) throw new Error("本机尚未注册账号，请先注册");
-    if (state.account.email !== args.email.trim().toLowerCase() || state.account.password !== args.password) throw new Error("邮箱或密码不正确");
-    state.account.loggedIn = true;
-    state.account.lastLoginAt = now();
-    return this.accountGet();
-  },
-  async accountLogout(): Promise<AccountInfo> {
-    if (state.account) state.account.loggedIn = false;
-    return this.accountGet();
-  },
-  async accountUpdateSync(args: { syncDir?: string; syncEndpoint?: string }): Promise<AccountInfo> {
-    if (args.syncDir) {
-      state.sync.syncDir = args.syncDir;
-      if (state.account) state.account.syncDir = args.syncDir;
+    state.cloudAccounts.push(acc);
+    state.account = acc;
+    if (!state.cloudDevices.some((d) => d.id === state.sync.deviceId)) {
+      state.cloudDevices.push({
+        id: state.sync.deviceId,
+        deviceName: state.sync.deviceName,
+        platform: "windows",
+        lastSeenAt: nowIso,
+        createdAt: nowIso,
+        current: true,
+      });
     }
-    if (args.syncEndpoint !== undefined && state.account) state.account.syncEndpoint = args.syncEndpoint;
+    state.sync = { ...state.sync, status: "synced", accountId: acc.id, lastError: null };
+    const { password: _pw, ...info } = acc;
+    return { ...info };
+  },
+  async accountLogin(args: { email: string; password: string }): Promise<CloudAccount> {
+    const email = args.email.trim().toLowerCase();
+    const acc = state.cloudAccounts.find((a) => a.email === email);
+    if (!acc || acc.password !== args.password) throw new Error("邮箱或密码不正确");
+    acc.loggedIn = true;
+    state.account = acc;
+    state.sync = { ...state.sync, status: "synced", accountId: acc.id, lastError: null };
+    if (!state.cloudDevices.some((d) => d.id === state.sync.deviceId)) {
+      state.cloudDevices.push({
+        id: state.sync.deviceId,
+        deviceName: state.sync.deviceName,
+        platform: "windows",
+        lastSeenAt: now(),
+        createdAt: now(),
+        current: true,
+      });
+    }
+    const { password: _pw, ...info } = acc;
+    return { ...info };
+  },
+  async accountLogout(): Promise<CloudAccount> {
+    if (state.account) state.account.loggedIn = false;
+    state.sync = { ...state.sync, status: "logged_out", lastResult: null };
     return this.accountGet();
+  },
+  async cloudMe(): Promise<CloudAccount> {
+    return this.accountGet();
+  },
+  async cloudRefresh(): Promise<CloudAccount> {
+    if (!state.account?.loggedIn) throw new Error("尚未登录云同步账号");
+    return this.accountGet();
+  },
+  async cloudDevices(): Promise<CloudDevice[]> {
+    if (!state.account?.loggedIn) throw new Error("请先登录云同步账号");
+    return state.cloudDevices.map((d) => ({ ...d, current: d.id === state.sync.deviceId }));
+  },
+  async cloudDeviceRegister(): Promise<CloudDevice> {
+    if (!state.account?.loggedIn) throw new Error("请先登录云同步账号");
+    const nowIso = now();
+    let dev = state.cloudDevices.find((d) => d.id === state.sync.deviceId);
+    if (!dev) {
+      dev = { id: state.sync.deviceId, deviceName: state.sync.deviceName, platform: "windows", lastSeenAt: nowIso, createdAt: nowIso, current: true };
+      state.cloudDevices.push(dev);
+    }
+    dev.lastSeenAt = nowIso;
+    return { ...dev, current: true };
+  },
+  async cloudDeviceRemove(id: string): Promise<void> {
+    if (!state.account?.loggedIn) throw new Error("请先登录云同步账号");
+    state.cloudDevices = state.cloudDevices.filter((d) => d.id !== id);
   },
   async syncStatus(): Promise<SyncState> {
-    return { ...state.sync };
+    const conflicts = state.sync.conflicts || [];
+    const status = !state.account?.loggedIn
+      ? "logged_out"
+      : conflicts.length > 0 && state.sync.status !== "offline"
+        ? "conflict"
+        : state.sync.status;
+    return { ...state.sync, status, conflicts: state.account?.loggedIn ? [...conflicts] : [] };
   },
   async syncNow(): Promise<SyncResult> {
-    if (!state.account || !state.account.loggedIn) throw new Error("请先登录账号后再同步");
+    if (!state.account || !state.account.loggedIn) throw new Error("请先登录云同步账号");
+    const conflicts = state.sync.conflicts || [];
+    const syncedCounts = {
+      projects: state.workspace ? 1 : 0,
+      threads: state.threads.length,
+      messages: Object.values(state.messages).reduce((n, l) => n + l.length, 0),
+      todos: state.todos.length,
+      settings: 5,
+      provider_metadata: state.providers.length,
+      checkpoints: state.checkpoints.length,
+    };
+    const status = conflicts.length > 0 ? "conflict" : "synced";
+    const message =
+      conflicts.length > 0
+        ? `同步完成，但有 ${conflicts.length} 个对象存在冲突需要处理（推送 0 项、拉取 0 项）`
+        : "同步完成：推送 0 项、确认 0 项、拉取 0 项（浏览器预览模式模拟；桌面端会真实请求 http://113.44.38.81:3100）";
     state.sync = {
       ...state.sync,
-      status: "synced",
+      status,
       lastSyncAt: now(),
-      lastResult: "已同步到同步目录（预览模式）",
+      lastAttemptAt: now(),
+      lastResult: message,
+      lastError: null,
       revision: state.sync.revision + 1,
-      syncedCounts: {
-        projects: state.workspace ? 1 : 0,
-        threads: state.threads.length,
-        messages: Object.values(state.messages).reduce((n, l) => n + l.length, 0),
-        todos: state.todos.length,
-        settings: 1,
-      },
+      pendingOutbox: 0,
+      syncedCounts,
     };
-    return { ok: true, message: state.sync.lastResult || "", state: { ...state.sync } };
+    return { ok: conflicts.length === 0, message, state: { ...state.sync, conflicts: [...conflicts] } };
+  },
+  async cloudResolve(items: { collection: string; objectId: string; choice: CloudResolveChoice }[]): Promise<SyncResult> {
+    if (!state.account?.loggedIn) throw new Error("请先登录云同步账号");
+    const conflicts = (state.sync.conflicts || []).filter(
+      (c) => !items.some((i) => i.collection === c.collection && i.objectId === c.objectId),
+    );
+    const status = conflicts.length > 0 ? "conflict" : "synced";
+    const message =
+      conflicts.length > 0 ? `已解决 ${items.length} 个冲突，仍有 ${conflicts.length} 个冲突待处理` : `已解决 ${items.length} 个冲突，云端与本地已一致（预览模式）`;
+    state.sync = { ...state.sync, status, conflicts, lastResult: message, lastSyncAt: now() };
+    return { ok: conflicts.length === 0, message, state: { ...state.sync, conflicts: [...conflicts] } };
+  },
+  async cloudDeleteAccount(password: string): Promise<CloudAccount> {
+    if (!state.account?.loggedIn) throw new Error("请先登录云同步账号");
+    if (!password) throw new Error("请输入当前密码以确认删除账号");
+    const acc = state.cloudAccounts.find((a) => a.email === state.account?.email);
+    if (acc && acc.password !== password) throw new Error("密码不正确，未删除账号");
+    state.cloudAccounts = state.cloudAccounts.filter((a) => a.email !== state.account?.email);
+    state.account = null;
+    state.sync = {
+      ...state.sync,
+      status: "logged_out",
+      revision: 0,
+      conflicts: [],
+      pendingOutbox: 0,
+      lastResult: "云端账号已删除，本地数据保留",
+    };
+    return this.accountGet();
+  },
+  async cloudExport(): Promise<CloudExportResult> {
+    if (!state.account?.loggedIn) throw new Error("请先登录云同步账号");
+    return { path: "C:\\Users\\Andy\\.chaos\\exports\\cloud-export-preview.json", bytes: 1024 };
   },
   async auditList(limit = 50): Promise<AuditLog[]> {
     return state.audits.slice(0, limit);
@@ -1034,17 +1191,17 @@ export const mockApi = {
     return 0;
   },
   async appInfo(): Promise<{ version: string; platform: string; chaosRoot: string }> {
-    return { version: "0.1.5", platform: "windows-x64", chaosRoot: "C:\\Users\\Andy\\.chaos" };
+    return { version: "0.1.6", platform: "windows-x64", chaosRoot: "C:\\Users\\Andy\\.chaos" };
   },
   async updateCheck(): Promise<UpdateInfo> {
     return {
-      currentVersion: "0.1.5",
-      latestVersion: "0.1.5",
+      currentVersion: "0.1.6",
+      latestVersion: "0.1.6",
       hasUpdate: false,
-      releaseName: "Chaos X Code v0.1.5",
-      releaseTag: "v0.1.5",
+      releaseName: "Chaos X Code v0.1.6",
+      releaseTag: "v0.1.6",
       releaseNotes: "（预览模式）应用内一键更新：检查 latest.json → 后台下载 → 校验签名与 SHA-256 → 静默安装 → 自动重启。",
-      releaseUrl: "https://github.com/HHH201416/chaos-x-code/releases/tag/v0.1.5",
+      releaseUrl: "https://github.com/HHH201416/chaos-x-code/releases/tag/v0.1.6",
       publishedAt: new Date().toISOString(),
       assets: [],
       checkedAt: new Date().toISOString(),
@@ -1052,7 +1209,7 @@ export const mockApi = {
     };
   },
   async updateDownload(): Promise<UpdateDownloadResult> {
-    return { version: "0.1.5", size: 0, verified: true };
+    return { version: "0.1.6", size: 0, verified: true };
   },
   async updateRelaunch(): Promise<void> {
     /* preview mode: no-op */
@@ -1388,20 +1545,62 @@ export async function login(input: Credentials) {
     id: "acc-demo",
     email: "andy@chaosxcode.dev",
     displayName: "Andy",
+    username: "Andy",
     createdAt: iso(20000),
-    lastLoginAt: iso(45),
     loggedIn: true,
-    syncDir: "C:\\Users\\Andy\\.chaos\\sync",
-    syncEndpoint: "",
+    baseUrl: "http://113.44.38.81:3100",
+    deviceId: "mock-device-preview",
+    deviceName: "预览设备",
+  };
+  state.cloudAccounts = [{ ...state.account, password: "demo-password" }];
+  state.cloudDevices = [
+    { id: "mock-device-preview", deviceName: "预览设备", platform: "windows", lastSeenAt: iso(20), createdAt: iso(20000), current: true },
+    { id: "mock-device-office", deviceName: "OFFICE-PC", platform: "windows", lastSeenAt: iso(640), createdAt: iso(15000), current: false },
+  ];
+  const demoConflict: CloudConflict = {
+    collection: "todos",
+    objectId: "td-1",
+    detectedAt: iso(15),
+    server: {
+      revision: 12,
+      updatedAt: iso(40),
+      deleted: false,
+      deviceId: "mock-device-office",
+      payload: {
+        id: "td-1",
+        title: "为 login() 补充失败重试与 429 退避的单元测试",
+        notes: "覆盖 5xx 重试与 401 立即失败",
+        priority: "high",
+        completed: false,
+      },
+    },
+    local: {
+      baseRevision: 9,
+      updatedAt: iso(25),
+      deleted: false,
+      payload: {
+        id: "td-1",
+        title: "为 login() 补充失败重试的单元测试",
+        notes: "覆盖 5xx 重试、429 退避与 401 立即失败",
+        priority: "high",
+        completed: true,
+      },
+    },
   };
   state.sync = {
-    status: "synced",
+    status: "conflict",
     lastSyncAt: iso(30),
-    lastResult: "ok",
-    revision: 4,
-    syncedCounts: { projects: 1, threads: 2, messages: 8, todos: 4, settings: 1 },
-    snapshotPath: "C:\\Users\\Andy\\.chaos\\sync\\snapshot.json",
-    syncDir: "C:\\Users\\Andy\\.chaos\\sync",
+    lastResult: "同步完成，但有 1 个对象存在冲突需要处理（推送 3 项、拉取 2 项）",
+    lastError: null,
+    revision: 12,
+    syncedCounts: { projects: 1, threads: 2, messages: 8, todos: 4, settings: 5, provider_metadata: 4, checkpoints: 2 },
+    pendingOutbox: 1,
+    conflicts: [demoConflict],
+    baseUrl: "http://113.44.38.81:3100",
+    deviceId: "mock-device-preview",
+    deviceName: "预览设备",
+    accountId: "acc-demo",
+    lastAttemptAt: iso(30),
   };
   state.audits = [
     { id: 3, ts: iso(2), actor: "agent", action: "approval.create", target: "src/api/auth.ts", detail: "写入文件", result: "pending" },
