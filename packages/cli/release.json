@@ -1,9 +1,9 @@
 {
   "name": "chaos-x-code",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "zipName": "ChaosXCode-windows-x64.zip",
-  "zipSize": 7485541,
-  "zipSha256": "1032871a10869c74afb0e0541f233242c552ebef9e0c781df24dacc4e27bf9af",
+  "zipSize": 7485448,
+  "zipSha256": "9e8a08f1f10b684324f8adc05e32ce1750f4899435397ff8c834d78a4ab36c48",
   "zipUrl": "http://113.44.38.81:3100/releases/ChaosXCode-windows-x64.zip",
   "cdnBase": "",
   "githubOwner": "HHH201416",

@@ -122,7 +122,7 @@ function downloadToFile(url, dest, options) {
         parsed,
         {
           headers: {
-            "User-Agent": "chaos-x-code-cli/" + (opts.version || "0.1.7"),
+            "User-Agent": "chaos-x-code-cli/" + (opts.version || "0.1.8"),
             Accept: "application/octet-stream, */*",
           },
           timeout: 45000,

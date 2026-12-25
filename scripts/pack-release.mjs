@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
-const VERSION = "0.1.7";
+const VERSION = "0.1.8";
 const GITHUB_OWNER_DEFAULT = "HHH201416";
 // 华为云安装包镜像（与云同步同一台服务器 /releases）。写入 latest.json 的
 // mirrors 字段，客户端更新器优先从镜像下载，失败/超时自动切换 GitHub 主线路。
@@ -196,11 +196,8 @@ async function main() {
   const updaterNotes = [
     `Chaos X Code v${VERSION}`,
     "",
-    "• 修复更新卡在 0%：更新下载增加连接 / 读取 / 总时长超时（8 秒 / 20 秒 / 240 秒），网络被拦截或丢包时不再无限等待；新增华为云镜像优先、GitHub 主线路兜底的多线路自动切换，所有线路均校验 minisign 官方签名与版本绑定，校验失败自动换线重试。",
-    "• 更新过程可见：覆盖层与更新弹窗实时显示当前下载线路、已下载大小与百分比、切换备用线路进度；失败时自动重新打开更新弹窗展示原因，可直接重试。",
-    "• 更新清单增强：latest.json 新增 mirrors 备用镜像列表，镜像不可用时自动回退 GitHub Releases 官方资产地址。",
-    "• CLI 包同步：chaos-x-code CLI 引导包与绿色版校验信息同步升级至该版本。",
-    "• 延续：真实云同步与冲突解决、断网离线队列与恢复补同步、五态同步状态、全中文回答、Mods 运行时、完全权限与 Codex 风格工具集。",
+    "· 修复已知问题，优化使用体验。",
+    "· 例行维护更新，建议升级到最新版本。",
   ].join("\n");
   const mirrorArg = argValue("--mirror-base", "");
   const mirrors = mirrorArg
