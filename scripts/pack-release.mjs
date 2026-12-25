@@ -18,8 +18,11 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
-const VERSION = "0.1.6";
+const VERSION = "0.1.7";
 const GITHUB_OWNER_DEFAULT = "HHH201416";
+// 华为云安装包镜像（与云同步同一台服务器 /releases）。写入 latest.json 的
+// mirrors 字段，客户端更新器优先从镜像下载，失败/超时自动切换 GitHub 主线路。
+const UPDATE_MIRRORS_DEFAULT = ["http://113.44.38.81:3100/releases"];
 const SETUP_NAME = `ChaosXCode_Setup_v${VERSION}.exe`;
 const ZIP_NAME = "ChaosXCode-windows-x64.zip";
 const PORTABLE_DIR_NAME = "ChaosXCode-windows-x64";
@@ -193,18 +196,21 @@ async function main() {
   const updaterNotes = [
     `Chaos X Code v${VERSION}`,
     "",
-    "• 真实云同步：登录 / 注册 / 推送 / 拉取全部直连云端服务器；数据变更后 5 秒防抖自动同步，启动自动校验会话并拉取，第二台设备登录同一账号即可获取项目、会话、消息、待办与偏好设置。",
-    "• 冲突解决与离线队列：同一对象在多设备被修改时记录冲突，支持保留本地 / 保留云端 / 合并；断网改动进入本地队列，恢复联网后自动补同步。",
-    "• 隐私边界：Token 经 AES-256-GCM 加密保存在本机 .chaos/cloud/；API Key、vault、.env、签名私钥、代码工作区文件与安全策略设置永不上云；服务端日志脱敏。",
-    "• 同步状态可视化：顶部栏、状态栏与设置页统一展示 未登录 / 同步中 / 已同步 / 离线 / 冲突 五态。",
-    "• 全中文回答：系统提示词顶部加入最高优先级简体中文约束。",
-    "• 修复 Mods 自修改与 update_plan：Mods 统一位于 %USERPROFILE%\\.chaos\\mods，新增 create_mod_dir / write_mod 内部工具；计划参数容错解析，修复工具调用全部失败。",
-    "• 延续：应用内一键自动更新、Mods 运行时、不可变内核、完全权限、Codex 风格工具集与会话自动滚动。",
+    "• 修复更新卡在 0%：更新下载增加连接 / 读取 / 总时长超时（8 秒 / 20 秒 / 240 秒），网络被拦截或丢包时不再无限等待；新增华为云镜像优先、GitHub 主线路兜底的多线路自动切换，所有线路均校验 minisign 官方签名与版本绑定，校验失败自动换线重试。",
+    "• 更新过程可见：覆盖层与更新弹窗实时显示当前下载线路、已下载大小与百分比、切换备用线路进度；失败时自动重新打开更新弹窗展示原因，可直接重试。",
+    "• 更新清单增强：latest.json 新增 mirrors 备用镜像列表，镜像不可用时自动回退 GitHub Releases 官方资产地址。",
+    "• CLI 包同步：chaos-x-code CLI 引导包与绿色版校验信息同步升级至该版本。",
+    "• 延续：真实云同步与冲突解决、断网离线队列与恢复补同步、五态同步状态、全中文回答、Mods 运行时、完全权限与 Codex 风格工具集。",
   ].join("\n");
+  const mirrorArg = argValue("--mirror-base", "");
+  const mirrors = mirrorArg
+    ? mirrorArg.split(",").map((s) => s.trim()).filter(Boolean)
+    : UPDATE_MIRRORS_DEFAULT;
   const latest = {
     version: VERSION,
     notes: updaterNotes,
     pub_date: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
+    mirrors,
     platforms: {
       "windows-x86_64": {
         signature,

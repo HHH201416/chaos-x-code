@@ -9,10 +9,10 @@
   <link rel="icon" href="favicon.ico" sizes="any" />
   <link rel="icon" type="image/png" href="assets/logo.png" />
   <link rel="apple-touch-icon" href="assets/icon-1024.png" />
-  <meta property="og:title" content="Chaos X Code v0.1.6" />
+  <meta property="og:title" content="Chaos X Code v0.1.7" />
   <meta property="og:description" content="Windows 桌面 AI 编程工作台与本地编码 Agent：Diff 审批、终端审批、检查点回滚、Rust 后端密钥托管。" />
   <meta property="og:image" content="assets/icon-1024.png" />
-  <link rel="stylesheet" href="styles.css?v=0.1.6" />
+  <link rel="stylesheet" href="styles.css?v=0.1.7" />
 </head>
 <body>
 
@@ -21,7 +21,7 @@
     <a class="brand" href="#top">
       <img src="assets/logo.svg" alt="Chaos X Code logo" />
       <span>Chaos X Code</span>
-      <span class="ver" data-release="version">v0.1.6</span>
+      <span class="ver" data-release="version">v0.1.7</span>
     </a>
     <nav class="nav-links" aria-label="主导航">
       <a href="#features">能力</a>
@@ -39,7 +39,7 @@
     <!-- Hero -->
     <section class="hero" aria-labelledby="hero-title">
       <div>
-        <span class="eyebrow"><span class="dot"></span> v0.1.6 正式发布 · Windows x64 · 本地优先</span>
+        <span class="eyebrow"><span class="dot"></span> v0.1.7 正式发布 · Windows x64 · 本地优先</span>
         <h1 id="hero-title">把 AI 编程装进<br />你的 Windows 桌面</h1>
         <p class="lede">
           Chaos X Code 是一个<strong>桌面 AI 编程工作台 + 本地编码 Agent</strong>：选择工作区、下达指令，模型通过工具读取代码、提出修改；
@@ -72,7 +72,7 @@
         <div class="window-bar">
           <img src="assets/logo.svg" alt="" />
           <span class="title">Chaos X Code</span>
-          <span class="tag">v0.1.6 · 真实云同步</span>
+          <span class="tag">v0.1.7 · 更新多线路容错</span>
         </div>
         <div class="window-body">
           <div class="mock-col">
@@ -187,13 +187,13 @@
     <section id="download">
       <div class="section-head">
         <div class="kicker">Download</div>
-        <h2>下载 Chaos X Code <span class="mono" data-release="version" style="color:var(--accent-bright)">v0.1.6</span></h2>
+        <h2>下载 Chaos X Code <span class="mono" data-release="version" style="color:var(--accent-bright)">v0.1.7</span></h2>
         <p>Windows x64（Windows 10 1809+ / Windows 11）。安装包与绿色版二选一；开发者也可以通过 npm 一行命令获取。</p>
       </div>
       <div class="dl-grid">
         <div class="dl-card featured">
           <span class="badge">推荐 · 中文深色安装向导</span>
-          <h3>安装包 <span class="mono" style="font-size:12.5px;color:var(--text-sub)" data-release="setupName">ChaosXCode_Setup_v0.1.6.exe</span></h3>
+          <h3>安装包 <span class="mono" style="font-size:12.5px;color:var(--text-sub)" data-release="setupName">ChaosXCode_Setup_v0.1.7.exe</span></h3>
           <p class="sub">向导式安装，可选“完成后启动 Chaos X Code”与“打开 .chaos 配置目录”；支持静默安装 <code>/S</code>；卸载时可选保留 <code>.chaos</code> 数据。</p>
           <div class="size" data-release="setupSize">—</div>
           <a class="btn btn-primary" href="#" data-dl="setup">
@@ -344,6 +344,20 @@ chaos-x-code</pre>
       </div>
       <div>
         <div class="log-item">
+          <div class="v">v0.1.7<small>更新多线路容错</small></div>
+          <div>
+            <h4>修复更新卡在 0% · 超时保护 · 华为云镜像优先 + GitHub 兜底 · 签名校验后自动切换</h4>
+            <ul>
+              <li><b>修复更新卡死</b>：更新下载新增 8 秒连接超时、20 秒读取空闲超时与 240 秒总超时；网络被拦截、丢包或 GitHub 资产域名不可达时不再无限停在 0%。</li>
+              <li><b>多线路自动切换</b>：优先从华为云镜像 <code>http://113.44.38.81:3100/releases/</code> 下载安装包（国内直连），失败、超时或签名不通过时自动回退 GitHub Releases 主线路；<code>latest.json</code> 新增 <code>mirrors</code> 备用镜像列表。</li>
+              <li><b>安全校验不变</b>：无论来自哪条线路，下载字节都必须通过内置 minisign 公钥的官方签名校验与版本绑定校验后才会进入静默安装，校验失败立即丢弃并换线重试。</li>
+              <li><b>更新过程可见</b>：更新覆盖层显示当前下载线路、已下载大小、实时百分比与「正在切换备用线路」提示；失败时自动打开更新弹窗展示原因并可直接重试。</li>
+              <li><b>云端与官网</b>：同步服务新增 <code>/releases</code> 静态镜像分发安装包；CLI 引导包与官网发布配置同步升级至 v0.1.7。</li>
+              <li><b>升级提示</b>：v0.1.5 / v0.1.6 客户端若已卡在 0%，请结束进程后从镜像 <code>http://113.44.38.81:3100/releases/ChaosXCode_Setup_v0.1.7.exe</code> 手动安装一次，之后即可使用带超时与镜像回退的应用内更新。</li>
+            </ul>
+          </div>
+        </div>
+        <div class="log-item">
           <div class="v">v0.1.6<small>真实云同步</small></div>
           <div>
             <h4>真实云同步服务器 · 多设备数据一致 · 冲突解决 · 全中文回答 · Mods 与工具修复</h4>
@@ -469,6 +483,6 @@ chaos-x-code</pre>
 </footer>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<script src="download.js?v=0.1.6"></script>
+<script src="download.js?v=0.1.7"></script>
 </body>
 </html>

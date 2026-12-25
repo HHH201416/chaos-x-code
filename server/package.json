@@ -1,6 +1,6 @@
 {
   "name": "chaos-x-server",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "private": true,
   "description": "Chaos X Code 云端同步服务（Express + SQLite + JWT）",
   "main": "app.js",

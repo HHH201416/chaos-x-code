@@ -174,6 +174,7 @@ interface AppState {
   updateTotal: number;
   updatePercent: number;
   updateInstallVersion: string;
+  updateMessage: string;
 
   init: () => Promise<void>;
   setDraft: (v: string) => void;
@@ -908,7 +909,7 @@ export const useApp = create<AppState>((set, get) => {
   return {
     ready: false,
     previewMode: !api.isDesktop,
-    appVersion: "0.1.6",
+    appVersion: "0.1.7",
     chaosPaths: null,
 
     providers: [],
@@ -972,6 +973,7 @@ export const useApp = create<AppState>((set, get) => {
     updateTotal: 0,
     updatePercent: 0,
     updateInstallVersion: "",
+    updateMessage: "",
 
     setDraft: (v) => set({ draft: v }),
     clearDiffView: () => set({ activeDiff: null, gitDiffText: null }),
@@ -1032,7 +1034,7 @@ export const useApp = create<AppState>((set, get) => {
           }
         }
         const model = prov ? (prov.models.some((m) => m.id === settings.defaultModel) ? settings.defaultModel : prov.defaultModel || prov.models[0]?.id || "") : "";
-        const info = await api.appInfo().catch(() => ({ version: "0.1.6", platform: "windows-x64", chaosRoot: paths.root }));
+        const info = await api.appInfo().catch(() => ({ version: "0.1.7", platform: "windows-x64", chaosRoot: paths.root }));
 
         set({
           chaosPaths: paths,
@@ -1051,7 +1053,7 @@ export const useApp = create<AppState>((set, get) => {
           automations,
           account,
           syncState,
-          appVersion: info.version || "0.1.6",
+          appVersion: info.version || "0.1.7",
           ready: true,
         });
 
@@ -2017,6 +2019,7 @@ export const useApp = create<AppState>((set, get) => {
         updateTotal: 0,
         updatePercent: 0,
         updateInstallVersion: version,
+        updateMessage: "正在获取最新版本信息…",
         updateError: null,
         updateModalOpen: false,
       });
@@ -2026,7 +2029,7 @@ export const useApp = create<AppState>((set, get) => {
           const cur = get();
           if (!cur.updateInstalling) return;
           if (p.stage === "error") {
-            set({ updateError: p.message || "更新失败", updateStage: "error" });
+            set({ updateError: p.message || "更新失败", updateStage: "error", updateMessage: p.message || "" });
             return;
           }
           set({
@@ -2035,11 +2038,13 @@ export const useApp = create<AppState>((set, get) => {
             updateTotal: p.total,
             updatePercent: p.percent,
             updateInstallVersion: p.version || cur.updateInstallVersion,
+            updateMessage: p.message || cur.updateMessage,
           });
         });
       }
       try {
-        // 1) 应用内后台下载安装包（不跳转 GitHub），并由 updater 插件校验签名与版本绑定
+        // 1) 应用内后台下载安装包（不跳转 GitHub）：华为云镜像优先、GitHub 兜底，
+        //    所有线路都有连接 / 读取超时，并由 updater 插件校验签名与版本绑定
         const dl = await api.updateDownload();
         set({
           updateStage: "downloaded",
@@ -2047,6 +2052,7 @@ export const useApp = create<AppState>((set, get) => {
           updateDownloaded: dl.size,
           updateTotal: dl.size,
           updateInstallVersion: dl.version || version,
+          updateMessage: "签名与完整性校验通过，等待安装",
         });
         // 2) 静默安装：Windows 上插件启动 NSIS (/S /UPDATE /R) 后退出当前进程并自动重启新版本
         set({ updateStage: "installing" });
@@ -2059,7 +2065,13 @@ export const useApp = create<AppState>((set, get) => {
         const message = /channel closed|error sending request|window.*(closed|destroyed)|ipc/i.test(raw)
           ? "安装程序已接管更新，应用正在重启；若未自动重启，请手动重新打开 Chaos X Code。"
           : raw;
-        set({ updateInstalling: false, updateStage: "error", updateError: message });
+        set({
+          updateInstalling: false,
+          updateStage: "error",
+          updateError: message,
+          updateMessage: message,
+          updateModalOpen: true,
+        });
         get().toast("error", "更新失败", message);
       }
     },

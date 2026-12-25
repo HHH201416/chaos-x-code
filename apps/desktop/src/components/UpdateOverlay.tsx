@@ -18,6 +18,7 @@ export function UpdateOverlay() {
   const downloaded = useApp((s) => s.updateDownloaded);
   const total = useApp((s) => s.updateTotal);
   const percent = useApp((s) => s.updatePercent);
+  const message = useApp((s) => s.updateMessage);
 
   if (!installing) return null;
 
@@ -128,16 +129,25 @@ export function UpdateOverlay() {
               )}
             </div>
             <div className="mt-2.5 text-left text-[10.5px] leading-relaxed text-[var(--text-faint)]">
-              {isInstalling
-                ? "应用即将暂时退出，屏幕中央会继续显示安装提示；安装向导不会弹出，安装完成后 Chaos X Code 会自动重新打开。"
-                : isRelaunching
-                  ? "安装程序已接管更新，应用会自动重新启动并显示新版本号。"
-                  : "安装包由 GitHub Releases 发布，自动校验更新签名与 SHA-256；不会显示安装向导，也不需要手动点击下一步。"}
+              {isInstalling ? (
+                "应用即将暂时退出，屏幕中央会继续显示安装提示；安装向导不会弹出，安装完成后 Chaos X Code 会自动重新打开。"
+              ) : isRelaunching ? (
+                "安装程序已接管更新，应用会自动重新启动并显示新版本号。"
+              ) : (
+                <>
+                  {message && (
+                    <span className="mb-1 block text-[var(--text-sub)]">{message}</span>
+                  )}
+                  <span className="block">
+                    华为云镜像优先，失败或超时会自动切换 GitHub 主线路与备用镜像；每条线路均校验 minisign 官方签名与版本绑定，校验不通过的安装包会被立即丢弃，不会显示安装向导。
+                  </span>
+                </>
+              )}
             </div>
           </div>
 
           <div className="mt-4 text-[10.5px] text-[var(--text-faint)]">
-            请勿关闭应用或电脑 · 整个过程通常需要 10–40 秒
+            请勿关闭应用或电脑 · 通常 10–40 秒，网络异常时自动切换线路
           </div>
         </div>
       </div>

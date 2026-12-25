@@ -2,13 +2,22 @@
 
 > 本地优先的 Windows 桌面 AI 编程工作台与编码 Agent —— 选择工作区 → 对话 → 工具调用 → 展示 Diff / 命令 → 人工审批（或完全权限直接执行）→ 应用修改 → 可回滚；内置一键应用内自动更新与可运行时自修改的 Mods 系统。
 
-- **版本**：`0.1.6`
+- **版本**：`0.1.7`
 - **产品名 / 标识**：Chaos X Code / `com.chaosxcode.app`
-- **GitHub 仓库**：<https://github.com/HHH201416/chaos-x-code>（Release：<https://github.com/HHH201416/chaos-x-code/releases/tag/v0.1.6>）
-- **npm CLI 包名**：`chaos-x-code`（GitHub Release 已就绪；npm registry 尚未发布）
+- **GitHub 仓库**：<https://github.com/HHH201416/chaos-x-code>（Release：<https://github.com/HHH201416/chaos-x-code/releases/tag/v0.1.7>）
+- **npm CLI 包名**：`chaos-x-code`（GitHub Release 就绪，本地已生成 `release/chaos-x-code-0.1.7.tgz`；npm registry 发布需在已登录 npm 的环境执行 `cd packages/cli && npm publish --registry=https://registry.npmjs.org`）
 - **技术栈**：Tauri 2 + React 18 + TypeScript + Vite 6 + Tailwind CSS + Zustand + Monaco Editor + xterm.js + lucide-react；Rust 后端（文件系统 / PTY 与命令 / 审批 / Git / AES-256-GCM 密钥库 / Provider 代理 / `.chaos` 初始化 / SQLite / Mod 扫描与沙箱宿主 / Tauri Updater）
 - **许可**：MIT（见 [`LICENSE.txt`](./LICENSE.txt)，内含中文隐私与数据说明）
 
+> **v0.1.7 重点：修复应用内更新卡在 0% + 超时保护 + 华为云镜像优先 / GitHub 兜底多线路 + 官方签名校验后自动换线**
+>
+> - **根因**：v0.1.5 / v0.1.6 使用 `tauri-plugin-updater` 默认下载实现（`Update::download`），未配置任何连接 / 读取超时。`latest.json` 检查走 `github.com` 可正常返回，但安装包资产会 302 跳转到 `release-assets.githubusercontent.com`；该域名在当前网络被拦截或丢包时连接 / 读取会无限挂起，表现为“正在后台下载安装包 0%”永远不动。
+> - **修复**：`commands/update.rs` 改为自研流式下载器：8 秒连接超时、20 秒读取空闲超时、240 秒总时长上限、128 MB 体积上限；任何线路超时 / HTTP 错误 / 空响应都会立即判定失败并切换下一条线路，不再无限等待。
+> - **多线路容错**：默认优先从华为云镜像 `http://113.44.38.81:3100/releases/ChaosXCode_Setup_v<版本>.exe` 下载（国内实测约 1.1 MB/s，6.5 MB 安装包约 6 秒）；失败、超时或签名不通过时自动回退 GitHub Releases 主线路；`latest.json` 新增 `mirrors` 字段声明镜像，环境变量 `CHAOS_UPDATE_MIRROR_BASE` 可覆盖。无论来自哪条线路，字节都必须通过内置 minisign 公钥签名校验与版本绑定（`update.verify`）后才会进入静默安装，校验失败的响应立即丢弃。
+> - **更新过程可见**：覆盖层与更新弹窗显示当前下载线路、已下载大小 / 百分比、切换备用线路提示；失败后自动重新打开更新弹窗展示具体原因并可直接重试；`latest.json` 检查与下载客户端均设置超时。
+> - **云端镜像**：`server/app.js` 新增 `/releases` 静态分发安装包（`server/releases/` 已加入 `.gitignore`，不打入仓库），同步服务与 CLI / 官网配置升级至 0.1.7。
+> - **升级提示**：v0.1.5 / v0.1.6 客户端本身没有新下载器，若已卡在 0% 请先结束进程，再从 `http://113.44.38.81:3100/releases/ChaosXCode_Setup_v0.1.7.exe` 手动安装一次；之后所有更新均可走带超时与镜像回退的应用内流程。
+>
 > **v0.1.6 重点：真实云同步服务器 + 多设备数据一致 + 冲突解决 + 离线补同步 + 全中文回答 + Mods / 工具修复**
 >
 > - **真实云同步（取代本地文件夹镜像）**：后端新增独立 `server/`（Node.js 18 + Express 4 + SQLite better-sqlite3 + bcryptjs + jsonwebtoken），已部署在华为云 `http://113.44.38.81:3100`（PM2 进程 `chaos-x-server`，目录 `/root/chaos-x-server`）。接口：`POST /api/auth/register|login|refresh|logout`、`GET /api/auth/me`、`GET /api/health`、`POST /api/devices/register`、`GET /api/devices`、`DELETE /api/devices/:id`、`POST /api/sync/push`、`GET /api/sync/pull?sinceRevision=…`、`POST /api/sync/resolve`、`DELETE /api/account`、`GET /api/account/export`。
@@ -38,36 +47,43 @@
 
 ---
 
+> **下载源**：官网与 CLI 引导包默认优先使用华为云镜像 `http://113.44.38.81:3100/releases/`（安装包 / 绿色版 zip），GitHub Releases 保留为备用；应用内更新清单 `latest.json` 通过 `mirrors` 字段声明同一镜像。
+
 ## 1. 快速开始
 
 ### 1.1 直接运行（使用已构建产物）
 
 | 产物 | 路径 | 说明 |
 | --- | --- | --- |
-| 安装包（推荐） | `release/ChaosXCode_Setup_v0.1.6.exe` | 6.53 MB（6,845,787 字节），中文深色玻璃风向导，按当前用户安装，无需管理员权限；支持 `/S /UPDATE /R` 静默更新 |
-| 绿色版压缩包 | `release/ChaosXCode-windows-x64.zip` | 7.14 MB（7,482,294 字节），解压后双击 `ChaosXCode-windows-x64\chaos-x-code.exe` 即可（前端与内置 API 配置已内嵌，离线可启动） |
-| 更新签名与清单 | `release/ChaosXCode_Setup_v0.1.6.exe.sig`、`release/latest.json` | minisign 签名（含 `version:0.1.6` 绑定）与 Tauri updater 清单 |
+| 安装包（推荐） | `release/ChaosXCode_Setup_v0.1.7.exe` | 6.53 MB（6,848,320 字节），中文深色玻璃风向导，按当前用户安装，无需管理员权限；支持 `/S /UPDATE /R` 静默更新 |
+| 绿色版压缩包 | `release/ChaosXCode-windows-x64.zip` | 7.14 MB（7,485,541 字节），解压后双击 `ChaosXCode-windows-x64\chaos-x-code.exe` 即可（前端与内置 API 配置已内嵌，离线可启动） |
+| 更新签名与清单 | `release/ChaosXCode_Setup_v0.1.7.exe.sig`、`release/latest.json` | minisign 签名（含 `version:0.1.7` 绑定）与 Tauri updater 清单 |
 | 校验文件 | `release/SHA256SUMS.txt`、`release/release-manifest.json` | 安装包与绿色版的 SHA-256 |
 
-GitHub Release（v0.1.6）同步提供以上文件：
+GitHub Release（v0.1.7）同步提供以上文件：
 
-- 发布页：`https://github.com/HHH201416/chaos-x-code/releases/tag/v0.1.5`
+- 发布页：`https://github.com/HHH201416/chaos-x-code/releases/tag/v0.1.7`
 - 更新清单：`https://github.com/HHH201416/chaos-x-code/releases/latest/download/latest.json`
-- 安装包直链：`https://github.com/HHH201416/chaos-x-code/releases/download/v0.1.6/ChaosXCode_Setup_v0.1.6.exe`
-- 签名直链：`https://github.com/HHH201416/chaos-x-code/releases/download/v0.1.6/ChaosXCode_Setup_v0.1.6.exe.sig`
-- 绿色版直链：`https://github.com/HHH201416/chaos-x-code/releases/download/v0.1.6/ChaosXCode-windows-x64.zip`
+- 安装包直链：`https://github.com/HHH201416/chaos-x-code/releases/download/v0.1.7/ChaosXCode_Setup_v0.1.7.exe`
+- 签名直链：`https://github.com/HHH201416/chaos-x-code/releases/download/v0.1.7/ChaosXCode_Setup_v0.1.7.exe.sig`
+- 绿色版直链：`https://github.com/HHH201416/chaos-x-code/releases/download/v0.1.7/ChaosXCode-windows-x64.zip`
+
+华为云镜像（国内推荐，与应用内更新优先线路一致）：
+
+- 安装包镜像：`http://113.44.38.81:3100/releases/ChaosXCode_Setup_v0.1.7.exe`
+- 备用版本：`http://113.44.38.81:3100/releases/ChaosXCode_Setup_v0.1.6.exe`（v0.1.5 / v0.1.6 客户端若更新已卡在 0%，请先手动安装 v0.1.7）
 
 静默安装 / 静默更新 / 卸载（`/D=` 必须是最后一个参数且不能加引号）：
 
 ```powershell
 # 默认安装到 %LOCALAPPDATA%\Programs\ChaosXCode
-.\release\ChaosXCode_Setup_v0.1.6.exe /S
+.\release\ChaosXCode_Setup_v0.1.7.exe /S
 
 # 指定目录静默安装
-.\release\ChaosXCode_Setup_v0.1.6.exe /S /D=D:\Apps\ChaosXCode
+.\release\ChaosXCode_Setup_v0.1.7.exe /S /D=D:\Apps\ChaosXCode
 
 # 静默更新（应用内更新使用的参数组合：先结束旧进程再覆盖安装，完成后自动重启）
-.\release\ChaosXCode_Setup_v0.1.6.exe /S /UPDATE /R
+.\release\ChaosXCode_Setup_v0.1.7.exe /S /UPDATE /R
 
 # 静默卸载（默认保留 %USERPROFILE%\.chaos）
 & "$env:LOCALAPPDATA\Programs\ChaosXCode\uninstall.exe" /S
@@ -76,15 +92,15 @@ GitHub Release（v0.1.6）同步提供以上文件：
 当前构建校验和（与 `release/SHA256SUMS.txt` 一致）：
 
 ```text
-ChaosXCode_Setup_v0.1.6.exe    93eb79f7a85becf4ab903a7b04f29273b48de51300b0dd0f7d57d8db7e8bf868   6,845,787 bytes
-ChaosXCode-windows-x64.zip     acb56f21bac9fa439105031abf7d362bde5df148cffe2caf27f6d261e96c67f1   7,482,294 bytes
+ChaosXCode_Setup_v0.1.7.exe    f212becdd1efc61e1891999ddbe013e727c1f91748ab62a8dcfd58d1f085f5b5   6,848,320 bytes
+ChaosXCode-windows-x64.zip     1032871a10869c74afb0e0541f233242c552ebef9e0c781df24dacc4e27bf9af   7,485,541 bytes
 ```
 
-内嵌主程序 `chaos-x-code.exe`：11,748,864 字节（11.20 MB），SHA-256 `93f042e0049284bb…`。
+内嵌主程序 `chaos-x-code.exe`：11,753,984 字节（11.21 MB），SHA-256 `e77ab56a02b96cfc…`。
 
 ### 1.2 检查更新与应用内自动更新（Tauri Updater + NSIS 静默更新）
 
-- **入口**：顶部栏右侧下载图标（发现新版本时显示绿点；检查/更新中旋转）、底部状态栏版本按钮（显示 `v0.1.6 已是最新` / `发现新版本 vX` / `下载中 N%` 等）、「设置 → 关于与更新 → 检查更新 / 安装更新」；启动后约 1.6 秒自动静默检查一次。
+- **入口**：顶部栏右侧下载图标（发现新版本时显示绿点；检查/更新中旋转）、底部状态栏版本按钮（显示 `v0.1.7 已是最新` / `发现新版本 vX` / `下载中 N%` 等）、「设置 → 关于与更新 → 检查更新 / 安装更新」；启动后约 1.6 秒自动静默检查一次。
 - **配置**（`apps/desktop/src-tauri/tauri.conf.json` → `plugins.updater`）：
   - `endpoints`: `["https://github.com/HHH201416/chaos-x-code/releases/latest/download/latest.json"]`
   - `pubkey`: minisign 公钥（仅公钥入库；私钥只保存在本机 `%USERPROFILE%\.chaos-updater\chaos-x-code.key` 或 CI Secrets，绝不提交 Git）
@@ -93,29 +109,29 @@ ChaosXCode-windows-x64.zip     acb56f21bac9fa439105031abf7d362bde5df148cffe2caf2
 
 ```json
 {
-  "version": "0.1.6",
-  "notes": "Chaos X Code v0.1.6 …",
-  "pub_date": "2026-12-24T11:12:52Z",
+  "version": "0.1.7",
+  "notes": "Chaos X Code v0.1.7 …",
+  "pub_date": "2026-12-25T10:46:36Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "<ChaosXCode_Setup_v0.1.6.exe.sig 全文，minisign 签名>",
-      "url": "https://github.com/HHH201416/chaos-x-code/releases/download/v0.1.6/ChaosXCode_Setup_v0.1.6.exe"
+      "signature": "<ChaosXCode_Setup_v0.1.7.exe.sig 全文，minisign 签名>",
+      "url": "https://github.com/HHH201416/chaos-x-code/releases/download/v0.1.7/ChaosXCode_Setup_v0.1.7.exe"
     }
   }
 }
 ```
 
 - **流程**（Rust 命令位于 `apps/desktop/src-tauri/src/commands/update.rs`）：
-  1. **检查更新**（`update_check`）：`app.updater().check()` 拉取 `latest.json` 并以 semver 比较版本；返回 `UpdateInfo { currentVersion, latestVersion, hasUpdate, releaseName, releaseTag, releaseNotes, releaseUrl, publishedAt, assets, checkedAt, repoUrl }`。无新版本时提示“当前已是最新版本”。
-  2. **安装更新**（`update_download`）：应用内后台下载 `ChaosXCode_Setup_v<version>.exe`，通过 `update://progress` 事件推送 `{ stage, version, downloaded, total, percent, message }`（`downloading` 阶段约每 90ms 或百分比变化时推送）；下载结束时插件对安装包执行 minisign 签名校验，并校验签名中的 `version` 与清单版本一致（`SignedVersionMismatch` 会被拒绝）；任一校验失败即停止，不进入安装并给出中文原因；通过后暂存字节并推送 `downloaded`。
-  3. **静默安装**（`update_install`）：安装前再次 `update.verify(&bytes)` 防御性复核，推送 `installing`，随后调用插件的 `install(&bytes)`：在 Windows 上以 `ShellExecuteW` 静默启动 NSIS 安装包（`/S /UPDATE /R`），旧进程由插件退出（`std::process::exit(0)`）。自定义安装脚本 `nsis/installer.nsi` 在 `$IsUpdate == "1"` 时先 `taskkill /F /IM chaos-x-code.exe` + 延迟 500ms 再覆盖文件；`$UpdateRestart == "1"` 且静默模式时先 `Sleep 600` 再 `Exec "$INSTDIR\chaos-x-code.exe"` 自动重启进入新版本。
+  1. **检查更新**（`update_check` → `fetch_update`）：通过 `app.updater_builder().configure_client(...)` 设置 8s 连接 / 20s 读取 / 20s 总超时后拉取 `latest.json`，返回 `UpdateInfo { currentVersion, latestVersion, hasUpdate, releaseName, releaseTag, releaseNotes, releaseUrl, publishedAt, assets, checkedAt, repoUrl }`；无新版本时提示“当前已是最新版本”。
+  2. **下载更新**（`update_download`）：`download_sources` 生成候选线路——先读取清单 `mirrors`（为空时用环境变量 `CHAOS_UPDATE_MIRROR_BASE`，再回落内置华为云镜像），最后追加 GitHub 原始资产 URL；通过自研 `download_stream` 逐线路流式下载并约每 90ms / 百分比变化推送 `update://progress`（`{ stage, version, downloaded, total, percent, message }`），message 标明当前线路与切换提示。连接超时 8s、读取空闲超时 20s、总超时 240s、体积上限 128 MB。每条线路下载完成后立即调用 `update.verify(&bytes)` 校验 minisign 签名与 `version` 绑定；校验失败或下载失败自动切换到下一条线路，全部失败时返回中文错误（列出每条线路失败原因）并推送 `error` 事件。
+  3. **静默安装**（`update_install`）：安装前再次 `update.verify(&bytes)` 防御性复核，推送 `installing`，随后调用插件的 `install(&bytes)`：在 Windows 上静默启动 NSIS 安装包（`/S /UPDATE /R`），旧进程退出。自定义安装脚本在 `$IsUpdate == "1"` 时先结束旧进程再覆盖文件，静默更新完成后自动重启进入新版本。
   4. **回退重启**（`update_relaunch`）：非 Windows 或安装调用返回后兜底执行 `app.restart()`。
-- **状态展示**：阶段 `checking / downloading / verifying / downloaded / installing / relaunching / error` 在以下位置同步显示——顶部栏更新按钮（旋转 / 绿点 / 红点）、设置页「关于与更新」卡片（`发现新版本 vX` 徽标、安装按钮、下载百分比 / 校验中 / 待安装 / 安装中 / 待重启）、底部状态栏版本按钮、`UpdateModal`（当前版本 → 最新版本、更新日志、`安装更新 vX`）、`UpdateOverlay`（全屏居中浮层：新版本号、阶段文字、进度条 / 安装流动动画、说明文案）。
-- **失败处理**：`friendly_updater_error` 将插件错误映射为中文提示（超时 / 无法连接 / 未找到 `latest.json` / 无 Windows x64 平台包 / 签名校验失败 / 签名版本不匹配 / 非 HTTPS / IO 权限问题等），`startUpdateInstall` 捕获后恢复 `updateInstalling=false`、显示错误条并允许重试；若安装器已接管进程导致 IPC 关闭，则提示“安装程序已接管更新，应用正在重启…”。
-- **签名与发布**：`scripts/pack-release.mjs` 调用 `tauri signer sign --app-version 0.1.6` 生成 `release/ChaosXCode_Setup_v0.1.6.exe.sig`（信任注释含 `version:0.1.6`）并写出 `release/latest.json`；`scripts/publish-github.mjs` 上传 `ChaosXCode_Setup_v0.1.6.exe`、`ChaosXCode_Setup_v0.1.6.exe.sig`、`latest.json`、`ChaosXCode-windows-x64.zip`、`SHA256SUMS.txt`。
-- **说明**：从 v0.1.5 起已支持应用内一键更新；v0.1.6 安装包继续沿用同一更新流程与签名机制（`version:0.1.6`）。
+- **状态展示**：阶段 `checking / downloading / verifying / downloaded / installing / relaunching / error` 与 `updateMessage`（当前线路 / 切换提示）在顶部栏、设置页、底部状态栏、`UpdateModal` 与 `UpdateOverlay` 同步展示。
+- **失败处理**：`friendly_updater_error` 将插件错误映射为中文；`describe_download_error` 将超时 / 无法连接 / 下载中断映射为中文。`startUpdateInstall` 捕获错误后恢复 `updateInstalling=false`、重新打开 `UpdateModal` 显示原因并允许重试；若安装器已接管进程导致 IPC 关闭，则提示“安装程序已接管更新，应用正在重启…”。
+- **签名与发布**：`scripts/pack-release.mjs` 调用 `tauri signer sign --app-version 0.1.7` 生成 `release/ChaosXCode_Setup_v0.1.7.exe.sig` 并写出 `release/latest.json`（含 `mirrors` 镜像列表）；`scripts/publish-github.mjs` 上传 `ChaosXCode_Setup_v0.1.7.exe`、`.sig`、`latest.json`、`ChaosXCode-windows-x64.zip`、`SHA256SUMS.txt`。发布后需将安装包上传至服务器 `/root/chaos-x-server/releases/` 作为镜像。
+- **说明**：从 v0.1.5 起支持应用内一键更新；v0.1.5 / v0.1.6 因无超时限制在 GitHub 资产域名不可达时会卡在 0%，需手动安装一次 v0.1.7；从 v0.1.7 起后续版本均由带超时与镜像回退的流程完成（`version:0.1.7`）。
 
-> 当前版本 `0.1.6` 已是最新 Release；后续发布 `v0.1.7+` 后，旧版本客户端即会提示“发现新版本”。
+> 当前版本 `0.1.7` 已是最新 Release；后续发布 `v0.1.8+` 后，旧版本客户端即会提示“发现新版本”。
 
 ### 1.3 从源码启动（开发模式）
 

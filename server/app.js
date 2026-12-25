@@ -34,7 +34,7 @@ const jwt = require('jsonwebtoken');
 const { db } = require('./db');
 
 const SERVICE_NAME = 'chaos-x-server';
-const SERVICE_VERSION = '0.1.6';
+const SERVICE_VERSION = '0.1.7';
 const PORT = Number.parseInt(process.env.PORT || '3100', 10);
 const ACCESS_TTL_SECONDS = Math.min(Math.max(Number.parseInt(process.env.ACCESS_TOKEN_TTL_SECONDS || '900', 10) || 900, 300), 1800);
 const REFRESH_TTL_DAYS = Number.parseInt(process.env.REFRESH_TOKEN_TTL_DAYS || '30', 10) || 30;
@@ -67,6 +67,10 @@ const JWT_SECRET = (() => {
 const dbPath = process.env.CHAOS_DB_PATH
   ? path.resolve(process.env.CHAOS_DB_PATH)
   : path.join(__dirname, 'data', 'chaos.db');
+
+// 更新安装包镜像目录（/releases/ChaosXCode_Setup_v<version>.exe）。
+// 仅存放公开发布的安装包，不包含任何用户数据或密钥。
+const releasesDir = path.join(__dirname, 'releases');
 
 /* ------------------------------ 工具函数 ------------------------------ */
 
@@ -745,6 +749,22 @@ app.get('/api/account/export', requireAuth, (req, res) => {
     objects,
   });
 });
+
+/* ============================== 更新包镜像 ============================== */
+
+// 应用内更新器的备用下载线路（华为云）。安装包由客户端使用内置 minisign
+// 公钥校验签名与版本绑定，镜像只负责静态分发，不参与任何鉴权或同步逻辑。
+app.use(
+  '/releases',
+  express.static(releasesDir, {
+    index: false,
+    fallthrough: true,
+    maxAge: '7d',
+    setHeaders(res, filePath) {
+      if (filePath.endsWith('.exe')) res.setHeader('Content-Type', 'application/octet-stream');
+    },
+  })
+);
 
 /* ============================== 404 / 错误处理 ============================== */
 

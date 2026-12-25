@@ -1,6 +1,6 @@
 {
   "name": "chaos-x-code",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "Chaos X Code - Windows desktop AI coding workbench launcher and headless agent CLI. Downloads the verified portable build on first run.",
   "license": "MIT",
   "author": "Chaos X Code",
