@@ -1508,6 +1508,19 @@ pub fn kernel_verify() -> KernelStatus {
     kernel_verify_inner()
 }
 
+/// v0.1.11：内核强制保护模式当前状态（安装目录 / 数据目录被删除或编辑时激活）。
+#[tauri::command]
+pub fn kernel_force_status() -> crate::models::ForceLockStatus {
+    crate::security::guard::status()
+}
+
+/// v0.1.11：锁定页「重新校验」——按启动基线重新检查安装目录与数据目录，
+/// 全部恢复才解除全局锁定，否则返回最新违规列表。
+#[tauri::command]
+pub fn kernel_force_recheck() -> crate::models::ForceLockStatus {
+    crate::security::guard::recheck()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

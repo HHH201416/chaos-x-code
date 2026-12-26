@@ -1049,6 +1049,16 @@ pub struct KernelTamper {
     pub reason: String,
 }
 
+/// v0.1.11 内核强制保护模式状态：安装目录 / 数据目录被删除或编辑时激活，全局冻结所有操作。
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ForceLockStatus {
+    pub active: bool,
+    pub triggered_at: Option<String>,
+    pub violations: Vec<KernelTamper>,
+    pub detail: String,
+}
+
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct KernelStatus {

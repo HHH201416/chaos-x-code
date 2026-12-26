@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
-const VERSION = "0.1.10";
+const VERSION = "0.1.11";
 const GITHUB_OWNER_DEFAULT = "HHH201416";
 // 华为云安装包镜像（与云同步同一台服务器 /releases）。写入 latest.json 的
 // mirrors 字段，客户端更新器优先从镜像下载，失败/超时自动切换 GitHub 主线路。
@@ -196,10 +196,10 @@ async function main() {
   const updaterNotes = [
     `Chaos X Code v${VERSION}`,
     "",
-    "· 新增「内核级隐私保护」设置：开启后发往模型服务商的对话与工具内容、日志与审计统一强化脱敏（API Key / 私钥 / 令牌 / 密码字段 / 邮箱 / 手机号 / 身份证 / 银行卡 / 本地用户名路径）。",
-    "· 新增「内核防篡改保护」设置：开启后锁定 %USERPROFILE%\\.chaos 根目录（断开权限继承、仅保留当前用户与系统、目录只读、写入受保护锁定标记），启动与运行期间每 3 秒持续校验。",
-    "· 防篡改锁定失效会自动重新上锁并触发内核完整性校验拦截；关闭开关即恢复权限继承与可写状态。",
-    "· 两项保护默认关闭，可随时在「设置 → 模式与安全」中切换并查看实时锁定状态。",
+    "· 新增内核强制保护模式：持续监控安装目录与 %USERPROFILE%\\.chaos 数据目录，启动时记录文件 SHA-256 基线，数据库另做文件头、核心表结构与完整性校验。",
+    "· 检测到安装目录或数据目录的文件被删除 / 编辑时，立即进入全局锁定页面（与内核完整性校验失败页同款，显示「检测到内核被篡改，已进入内核强制保护模式」），冻结所有界面操作并取消在途请求与命令。",
+    "· 锁定期间云同步、自动化与工具调用全部停止；恢复被修改 / 删除的文件后点击「重新校验」通过即可解除锁定，或退出应用。",
+    "· vault 由应用合法写入后自动刷新基线，不会误报。",
   ].join("\n");
   const mirrorArg = argValue("--mirror-base", "");
   const mirrors = mirrorArg

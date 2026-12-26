@@ -171,6 +171,9 @@ pub async fn run_command(
     state: State<'_, AppState>,
     args: RunCommandArgs,
 ) -> Result<CommandResult, String> {
+    if crate::security::guard::active() {
+        return Err("检测到内核被篡改，已进入内核强制保护模式，所有操作已被冻结。".into());
+    }
     let root = state.workspace_root()?;
 
     // Every command must reference a human/auto approved `run_command` approval.

@@ -599,3 +599,11 @@ export interface KernelStatus {
   checkedAt: string;
   detail: string;
 }
+
+/** v0.1.11 内核强制保护模式：安装目录 / 数据目录被删除或编辑时激活，全局冻结所有操作。 */
+export interface ForceLockStatus {
+  active: boolean;
+  triggeredAt: string | null;
+  violations: KernelTamper[];
+  detail: string;
+}

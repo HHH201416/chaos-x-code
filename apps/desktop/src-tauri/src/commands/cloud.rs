@@ -2370,6 +2370,10 @@ fn parse_iso_ms(text: Option<&str>) -> i64 {
 }
 
 async fn auto_sync_tick(app: &AppHandle) {
+    // v0.1.11 内核强制保护模式：全局冻结，停止一切云端自动同步与拉取。
+    if crate::security::guard::active() {
+        return;
+    }
     let state = app.state::<AppState>();
     let cloud_dir = cloud_dir(&state);
     let engine = match SyncEngine::load(&cloud_dir) {

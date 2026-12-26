@@ -12,6 +12,7 @@ import type {
   Approval,
   Automation,
   KnowledgeNote,
+  ForceLockStatus,
   KernelProtection,
   KernelStatus,
   ModCircuitState,
@@ -927,6 +928,22 @@ export const mockApi = {
         : "未锁定：内核防篡改保护未开启；开启后将移除继承权限、仅保留当前用户 / SYSTEM / 管理员，并将根目录设为只读。（预览模式模拟）",
     };
   },
+  async kernelForceStatus(): Promise<ForceLockStatus> {
+    return {
+      active: false,
+      triggeredAt: null,
+      violations: [],
+      detail: "内核强制保护模式未触发：安装目录与数据目录完整。（预览模式模拟）",
+    };
+  },
+  async kernelForceRecheck(): Promise<ForceLockStatus> {
+    return {
+      active: false,
+      triggeredAt: null,
+      violations: [],
+      detail: "校验通过：安装目录与数据目录完整，已退出内核强制保护模式。（预览模式模拟）",
+    };
+  },
   async todoList(): Promise<Todo[]> {
     return [...state.todos];
   },
@@ -1022,7 +1039,7 @@ export const mockApi = {
     return {
       ok: true,
       baseUrl: "http://113.44.38.81:3100",
-      version: "0.1.10",
+      version: "0.1.11",
       latencyMs: 8,
       message: "预览模式：未连接真实服务器；桌面端会请求 http://113.44.38.81:3100/api/health",
     };
@@ -1214,17 +1231,17 @@ export const mockApi = {
     return 0;
   },
   async appInfo(): Promise<{ version: string; platform: string; chaosRoot: string }> {
-    return { version: "0.1.10", platform: "windows-x64", chaosRoot: "C:\\Users\\Andy\\.chaos" };
+    return { version: "0.1.11", platform: "windows-x64", chaosRoot: "C:\\Users\\Andy\\.chaos" };
   },
   async updateCheck(): Promise<UpdateInfo> {
     return {
-      currentVersion: "0.1.10",
-      latestVersion: "0.1.10",
+      currentVersion: "0.1.11",
+      latestVersion: "0.1.11",
       hasUpdate: false,
-      releaseName: "Chaos X Code v0.1.10",
-      releaseTag: "v0.1.10",
+      releaseName: "Chaos X Code v0.1.11",
+      releaseTag: "v0.1.11",
       releaseNotes: "（预览模式）应用内一键更新：检查 latest.json → 后台下载 → 校验签名与 SHA-256 → 静默安装 → 自动重启。",
-      releaseUrl: "https://github.com/HHH201416/chaos-x-code/releases/tag/v0.1.10",
+      releaseUrl: "https://github.com/HHH201416/chaos-x-code/releases/tag/v0.1.11",
       publishedAt: new Date().toISOString(),
       assets: [],
       checkedAt: new Date().toISOString(),
@@ -1232,7 +1249,7 @@ export const mockApi = {
     };
   },
   async updateDownload(): Promise<UpdateDownloadResult> {
-    return { version: "0.1.10", size: 0, verified: true };
+    return { version: "0.1.11", size: 0, verified: true };
   },
   async updateRelaunch(): Promise<void> {
     /* preview mode: no-op */

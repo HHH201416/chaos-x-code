@@ -14,6 +14,17 @@ use tauri::{Emitter, Manager};
 
 use crate::state::AppState;
 
+/// v0.1.11 内核强制保护模式：冻结所有在途模型请求与 shell 命令。
+fn freeze_inflight(st: &AppState) {
+    use std::sync::atomic::Ordering;
+    for (_, flag) in crate::state::lock(&st.chats).iter() {
+        flag.store(true, Ordering::SeqCst);
+    }
+    for (_, flag) in crate::state::lock(&st.commands).iter() {
+        flag.store(true, Ordering::SeqCst);
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let state = AppState::new().expect("初始化 Chaos X Code 失败：无法创建 .chaos 或打开数据库");
@@ -30,7 +41,7 @@ pub fn run() {
             }
             // v0.1.6：后台自动云同步（5 秒防抖 + 离线队列 + 指数退避）。
             commands::cloud::spawn_auto_sync(app.handle().clone());
-            // v0.1.10：内核级隐私保护 / 内核防篡改保护（.chaos 根目录锁定）+ 3 秒看门狗。
+            // v0.1.10：内核级隐私保护 / 内核防篡改保护（.chaos 根目录锁定）+ 看门狗。
             {
                 let st = app.state::<AppState>();
                 let s0 = {
@@ -42,32 +53,54 @@ pub fn run() {
                     let root = std::path::PathBuf::from(&st.paths.root);
                     let _ = crate::security::tamper::apply_lock(&root);
                 }
+                // v0.1.11：记录安装目录 / 数据目录基线，看门狗每秒据此检测删除或编辑。
+                crate::security::guard::init(std::path::Path::new(&st.paths.root));
             }
             let watch = app.handle().clone();
-            std::thread::spawn(move || loop {
-                std::thread::sleep(std::time::Duration::from_secs(3));
-                let st = watch.state::<AppState>();
-                let _g = crate::security::tamper::guard();
-                let (enabled, privacy) = {
-                    let conn = crate::state::lock(&st.conn);
-                    let s = crate::db::get_settings(&conn);
-                    (s.kernel_anti_tamper, s.kernel_privacy)
-                };
-                crate::security::privacy::set_enabled(privacy);
-                if !enabled {
-                    continue;
-                }
-                let root = std::path::PathBuf::from(&st.paths.root);
-                if let Err(reason) = crate::security::tamper::lock_intact(&root) {
-                    let restored = crate::security::tamper::apply_lock(&root);
-                    let _ = watch.emit(
-                        "kernel://protection",
-                        serde_json::json!({
-                            "restored": restored.is_ok(),
-                            "reason": reason,
-                            "detail": restored.err().unwrap_or_default(),
-                        }),
-                    );
+            std::thread::spawn(move || {
+                let mut tick: u64 = 0;
+                loop {
+                    std::thread::sleep(std::time::Duration::from_millis(1000));
+                    tick = tick.wrapping_add(1);
+                    let st = watch.state::<AppState>();
+                    // v0.1.11 内核强制保护模式：安装目录 / 数据目录被删除或编辑 → 立即全局锁定。
+                    if crate::security::guard::active() {
+                        freeze_inflight(&st);
+                        continue;
+                    }
+                    // 每 10 秒做一次数据库 quick_check 深度校验，其余每秒做文件哈希 / 结构校验。
+                    let violations = crate::security::guard::inspect(tick % 10 == 0);
+                    if !violations.is_empty() {
+                        let status = crate::security::guard::engage(violations);
+                        freeze_inflight(&st);
+                        let _ = watch.emit("kernel://force-lock", status);
+                        continue;
+                    }
+                    if tick % 3 != 0 {
+                        continue;
+                    }
+                    let _g = crate::security::tamper::guard();
+                    let (enabled, privacy) = {
+                        let conn = crate::state::lock(&st.conn);
+                        let s = crate::db::get_settings(&conn);
+                        (s.kernel_anti_tamper, s.kernel_privacy)
+                    };
+                    crate::security::privacy::set_enabled(privacy);
+                    if !enabled {
+                        continue;
+                    }
+                    let root = std::path::PathBuf::from(&st.paths.root);
+                    if let Err(reason) = crate::security::tamper::lock_intact(&root) {
+                        let restored = crate::security::tamper::apply_lock(&root);
+                        let _ = watch.emit(
+                            "kernel://protection",
+                            serde_json::json!({
+                                "restored": restored.is_ok(),
+                                "reason": reason,
+                                "detail": restored.err().unwrap_or_default(),
+                            }),
+                        );
+                    }
                 }
             });
             Ok(())
@@ -162,6 +195,8 @@ pub fn run() {
             commands::mods::mod_history,
             commands::mods::mod_rollback,
             commands::mods::kernel_verify,
+            commands::mods::kernel_force_status,
+            commands::mods::kernel_force_recheck,
             commands::settings::kernel_protection_status,
             // 真实云同步（v0.1.6：华为云 chaos-x-server @ 113.44.38.81:3100）
             commands::cloud::cloud_health,

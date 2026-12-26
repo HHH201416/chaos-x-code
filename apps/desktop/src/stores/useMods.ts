@@ -3,6 +3,7 @@
 import { create } from "zustand";
 import { api } from "../services/api";
 import type {
+  ForceLockStatus,
   KernelStatus,
   ModCircuitState,
   ModHistoryResult,
@@ -36,6 +37,10 @@ interface ModsState {
   kernel: KernelStatus | null;
   kernelChecked: boolean;
   kernelChecking: boolean;
+  /** v0.1.11：内核强制保护模式（安装目录 / 数据目录被删除或编辑 → 全局锁定页面）。 */
+  forceLock: ForceLockStatus | null;
+  forceLockReady: boolean;
+  forceLockChecking: boolean;
   busy: boolean;
 
   refreshAndReload: () => Promise<ModList | null>;
@@ -55,6 +60,9 @@ interface ModsState {
   recordSuccess: () => Promise<void>;
   resetCircuit: () => Promise<void>;
   verifyKernel: () => Promise<KernelStatus | null>;
+  refreshForceLock: () => Promise<ForceLockStatus | null>;
+  applyForceLock: (status: ForceLockStatus) => void;
+  recheckForceLock: () => Promise<ForceLockStatus | null>;
 }
 
 let lastLoadedSignature = "";
@@ -74,6 +82,9 @@ export const useMods = create<ModsState>((set, get) => ({
   kernel: null,
   kernelChecked: false,
   kernelChecking: false,
+  forceLock: null,
+  forceLockReady: false,
+  forceLockChecking: false,
   busy: false,
 
   reloadRuntime: async () => {
@@ -203,6 +214,37 @@ export const useMods = create<ModsState>((set, get) => ({
       await get().refreshLogs();
     } catch {
       /* ignore */
+    }
+  },
+
+  refreshForceLock: async () => {
+    try {
+      const status = await api.kernelForceStatus();
+      set({ forceLock: status, forceLockReady: true });
+      return status;
+    } catch {
+      set({ forceLockReady: true });
+      return null;
+    }
+  },
+
+  applyForceLock: (status) => {
+    set({ forceLock: status, forceLockReady: true });
+    if (status.active) {
+      // 全局锁定：停止 Mods 热重载轮询，避免任何后台操作继续。
+      get().stopPolling();
+    }
+  },
+
+  recheckForceLock: async () => {
+    set({ forceLockChecking: true });
+    try {
+      const status = await api.kernelForceRecheck();
+      set({ forceLock: status, forceLockReady: true, forceLockChecking: false });
+      return status;
+    } catch {
+      set({ forceLockChecking: false });
+      return null;
     }
   },
 

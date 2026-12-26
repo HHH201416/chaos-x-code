@@ -1,20 +1,21 @@
 {
   "version": 1,
-  "generatedAt": "2026-12-26T07:00:49Z",
+  "generatedAt": "2026-12-26T08:40:17Z",
   "algorithm": "sha256",
   "files": {
-    "apps/desktop/src-tauri/src/commands/agent.rs": "b2ef66ae364660a8a3216e87b55c552bf03cda872fd936191db695b1045082b3",
-    "apps/desktop/src-tauri/src/commands/mods.rs": "2ac5c42291dc11b726b5d653c54c7081cb1af6585803b7abbcc339c313b438b3",
-    "apps/desktop/src-tauri/src/lib.rs": "0f1da3daaecb11b29df6a1ffadc77aa4af09d0a0cd0e1b891d3013388e3b301f",
+    "apps/desktop/src-tauri/src/commands/agent.rs": "f292de6c6bac4ee1f2661a27d3d4bf4efaec9e16a9adf3f0ba3fe5c2b35678c1",
+    "apps/desktop/src-tauri/src/commands/mods.rs": "a3142843e66e64229c5ec7fb24d1666496cbf0916206131477b0c990d265160a",
+    "apps/desktop/src-tauri/src/lib.rs": "ade61b20e9312470c3855d6e446c10a2da89d04aba1424b14c92a60f35f3fa0c",
     "apps/desktop/src-tauri/src/main.rs": "e2a1eafd89e60d2b790f8071f3fdd4f00cdc185c6ab9bd930951b7c9281ae573",
     "apps/desktop/src-tauri/src/security/audit.rs": "36f0b4b667a2a104465e31cec770495dc9f74ed189303fd1e695bc1eaa48ac35",
-    "apps/desktop/src-tauri/src/security/mod.rs": "446c39db0eb139fb36f6572c7812d2bfa788bec003dd0e3eb8a92f898e1f011b",
+    "apps/desktop/src-tauri/src/security/guard.rs": "4486f67ec68c80c61a2dd101078ae454ad63c303e3091e8b1ced753283938733",
+    "apps/desktop/src-tauri/src/security/mod.rs": "93ee9f75473bd3f3bea5fb0833c7b1cd5753e4402095e06ce12b606ccf3ce0cf",
     "apps/desktop/src-tauri/src/security/paths.rs": "fe8b0ff9a0095fa3851bc36e4addc8faa729dadee8bcfc3f28234ad047efc676",
     "apps/desktop/src-tauri/src/security/privacy.rs": "5adcd23f856bb36e728b81b94eefab9bf5a3e72c3f96e3c33f94cf7280eeb340",
     "apps/desktop/src-tauri/src/security/tamper.rs": "d90fe6c1f3bd685566ef3db7949af80e4d7c6399ece179185b7df0d8fabcd06e",
-    "apps/desktop/src-tauri/src/security/vault.rs": "8df57683571cd20d623d9a418bf891d3a682a62ebded09f014a8a8afaf28becf",
+    "apps/desktop/src-tauri/src/security/vault.rs": "c8882fdcdbbe29fc46ecb9f2c3fb1d9bec12650c7c1a175793a42e151b1ced91",
     "apps/desktop/src/kernel/approvalGate.ts": "5f6bb7def213a0d0d567aa89074d7dbad780b8e35d552e28f8c27ab040ca4b7d",
     "apps/desktop/src/kernel/runtime.ts": "c4730c625a92594734007f8c619ff947b01ffdf90da521dbdd0fa64f9a284505",
-    "apps/desktop/src/kernel/sandbox.ts": "c349a2d4d79b43e85943f056f4dd83e062a89cd0d2abfd64a6a41a358ae4f0ad"
+    "apps/desktop/src/kernel/sandbox.ts": "88fae44bf631eceece609281f866f56700de91730103870d1db0dfddf7588182"
   }
 }

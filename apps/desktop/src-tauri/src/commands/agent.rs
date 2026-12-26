@@ -905,6 +905,9 @@ pub fn approval_decide(state: State<AppState>, args: ApprovalDecideArgs) -> Resu
 
 #[tauri::command]
 pub async fn tool_execute(state: State<'_, AppState>, args: ToolExecuteArgs) -> Result<ToolResult, String> {
+    if crate::security::guard::active() {
+        return Err("检测到内核被篡改，已进入内核强制保护模式，所有操作已被冻结。".into());
+    }
     let root = state.workspace_root()?;
     let app_root = state.app_root();
     let name = args.name.clone();

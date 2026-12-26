@@ -30,6 +30,8 @@ fn load_or_create_master_key(vault_dir: &Path) -> Result<[u8; 32], String> {
     let mut key = [0u8; 32];
     OsRng.fill_bytes(&mut key);
     fs::write(&key_path, B64.encode(key)).map_err(|e| format!("写入主密钥失败：{}", e))?;
+    // v0.1.11：应用自身写入 vault 属于合法变更，刷新强制保护模式的数据目录基线。
+    crate::security::guard::refresh_data_baseline();
     Ok(key)
 }
 
@@ -56,7 +58,9 @@ fn save_vault(vault_dir: &Path, entries: &BTreeMap<String, String>) -> Result<()
     fs::create_dir_all(vault_dir).map_err(|e| e.to_string())?;
     let value = serde_json::json!({ "schemaVersion": 1, "cipher": "AES-256-GCM", "entries": entries });
     let text = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
-    fs::write(vault_dir.join(VAULT_FILE), text).map_err(|e| format!("写入 vault 失败：{}", e))
+    fs::write(vault_dir.join(VAULT_FILE), text).map_err(|e| format!("写入 vault 失败：{}", e))?;
+    crate::security::guard::refresh_data_baseline();
+    Ok(())
 }
 
 pub fn vault_has(vault_dir: &Path, provider: &str) -> bool {
@@ -89,6 +93,7 @@ pub fn vault_get(vault_dir: &Path, provider: &str) -> Result<Option<String>, Str
         return Ok(None);
     };
     let key = load_or_create_master_key(vault_dir)?;
+    crate::security::guard::refresh_data_baseline();
     let cipher = Aes256Gcm::new_from_slice(&key).map_err(|_| "初始化解密器失败".to_string())?;
     let payload = B64.decode(encoded).map_err(|_| "密钥数据损坏".to_string())?;
     if payload.len() < 13 {

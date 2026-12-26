@@ -112,6 +112,9 @@ pub async fn provider_chat_stream(
     state: State<'_, AppState>,
     args: ProviderChatArgs,
 ) -> Result<(), String> {
+    if crate::security::guard::active() {
+        return Err("检测到内核被篡改，已进入内核强制保护模式，所有操作已被冻结。".into());
+    }
     let res = providers::resolve_id(&state, &args.provider_id)?;
     let settings = {
         let conn = lock(&state.conn);
