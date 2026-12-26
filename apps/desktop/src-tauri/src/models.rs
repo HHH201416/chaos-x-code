@@ -787,6 +787,12 @@ pub struct SyncResult {
     pub ok: bool,
     pub message: String,
     pub state: SyncState,
+    /// 本次同步从云端实际应用到本机的对象数量（>0 时前端需要刷新界面数据）。
+    #[serde(default)]
+    pub pulled: usize,
+    /// 本次同步成功推送到云端的对象数量。
+    #[serde(default)]
+    pub pushed: usize,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

@@ -297,6 +297,41 @@ test('敏感字段与非法集合被拒绝，不落库', async () => {
   assert.equal(leaked, 0);
 });
 
+test('全量应用数据可同步；退出登录保留云端账号与数据', async () => {
+  const extra = [
+    { collection: 'tool_calls', objectId: 'tc1', payload: { id: 'tc1', threadId: 't1', name: 'read_file', arguments: '{"path":"a.ts"}', status: 'done', result: 'ok', error: null, approvalId: null, checkpointId: null, createdAt: '2026-01-01T00:00:08Z', finishedAt: '2026-01-01T00:00:09Z' }, updatedAt: '2026-01-01T00:00:09Z' },
+    { collection: 'plans', objectId: 't1', payload: { threadId: 't1', stepsJson: '[{"title":"步骤一","status":"completed"}]', updatedAt: '2026-01-01T00:00:10Z' }, updatedAt: '2026-01-01T00:00:10Z' },
+    { collection: 'tasks', objectId: 'k1', payload: { id: 'k1', threadId: 't1', title: '任务一', status: 'completed', createdAt: '2026-01-01T00:00:11Z', updatedAt: '2026-01-01T00:00:11Z' }, updatedAt: '2026-01-01T00:00:11Z' },
+    { collection: 'knowledge_notes', objectId: 'n1', payload: { id: 'n1', title: '笔记', content: '正文', tags: ['x'], createdAt: '2026-01-01T00:00:12Z', updatedAt: '2026-01-01T00:00:12Z' }, updatedAt: '2026-01-01T00:00:12Z' },
+    { collection: 'automations', objectId: 'a1', payload: { id: 'a1', name: '每日总结', prompt: '总结', intervalMinutes: 60, enabled: true, lastRunAt: null, createdAt: '2026-01-01T00:00:13Z', updatedAt: '2026-01-01T00:00:13Z' }, updatedAt: '2026-01-01T00:00:13Z' },
+    { collection: 'settings', objectId: 'approvalMode', payload: { key: 'approvalMode', value: 'auto' }, updatedAt: '2026-01-01T00:00:14Z' },
+    { collection: 'settings', objectId: 'lastWorkspaceId', payload: { key: 'lastWorkspaceId', value: 'p1' }, updatedAt: '2026-01-01T00:00:14Z' },
+  ];
+  const push = await api('POST', '/api/sync/push', { token: sessionA.accessToken, body: { deviceId: deviceA.deviceId, objects: extra } });
+  assert.equal(push.status, 200);
+  assert.equal(push.json.rejected.length, 0);
+  assert.equal(push.json.applied.length, extra.length);
+
+  // 退出登录：只吊销 refresh token，云端账号与数据保持不变
+  const logout = await api('POST', '/api/auth/logout', { body: { refreshToken: sessionA.refreshToken } });
+  assert.equal(logout.status, 200);
+  assert.equal(logout.json.ok, true);
+  const me = await api('GET', '/api/auth/me', { token: sessionA.accessToken });
+  assert.equal(me.status, 200, '退出登录后账号仍保存在云端');
+  const rows = db.prepare('SELECT COUNT(*) AS n FROM sync_objects WHERE user_id = ?').get(sessionA.user.id).n;
+  assert.ok(rows >= 14, `退出登录不得删除云端数据，实际 ${rows}`);
+
+  // 等价于删除 .chaos / 全新设备：重新登录同一账号从 0 拉取，即可拿回全部数据
+  const relogin = await api('POST', '/api/auth/login', { body: { email, password, deviceId: 'device-c-0003' } });
+  assert.equal(relogin.status, 200);
+  const pull = await api('GET', '/api/sync/pull?sinceRevision=0&limit=500&deviceId=device-c-0003', { token: relogin.json.accessToken });
+  assert.equal(pull.status, 200);
+  const got = new Set(pull.json.objects.map((o) => `${o.collection}/${o.objectId}`));
+  for (const k of ['projects/p1', 'threads/t1', 'messages/m1', 'todos/td1', 'settings/chatMode', 'provider_metadata/deepseek', 'checkpoints/c1', 'tool_calls/tc1', 'plans/t1', 'tasks/k1', 'knowledge_notes/n1', 'automations/a1', 'settings/approvalMode', 'settings/lastWorkspaceId']) {
+    assert.ok(got.has(k), `重新登录后应拉回 ${k}`);
+  }
+});
+
 test('导出个人数据与删除账号', async () => {
   const exp = await api('GET', '/api/account/export', { token: sessionA.accessToken });
   assert.equal(exp.status, 200);

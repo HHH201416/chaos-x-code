@@ -553,9 +553,10 @@ export function SettingsPanel() {
             )}
 
             <div className="mt-2 text-[10.5px] leading-relaxed text-[var(--text-faint)]">
-              同步范围：projects / threads / messages / todos / settings（仅偏好项）/ provider_metadata（仅名称、Base URL、模型列表等元数据）/ checkpoints（仅元数据）。
-              数据变更后 5 秒防抖自动推送；断网时改动进入本地离线队列，恢复联网后自动补同步。
-              API Key、vault、.env、签名私钥、代码工作区文件与安全策略设置永不上云。
+              同步范围（12 类全量应用数据）：projects / threads / messages / tool_calls / todos / plans / tasks / knowledge_notes / automations / settings（全部设置）/ provider_metadata（元数据）/ checkpoints（元数据）。
+              数据变更后 5 秒防抖自动推送；已登录时每 10 秒后台自动拉取其他设备的修改并刷新界面；删除 .chaos 或换新设备后登录同一账号，无需点击，自动全量恢复并打开最近的工作区与会话。
+              账号与云端数据持久保存（退出登录、删 .chaos、重装均不丢失），只有“删除云端账号”才会清除。
+              API Key、vault、.env、签名私钥、代码工作区文件永不上云。
             </div>
           </div>
         );

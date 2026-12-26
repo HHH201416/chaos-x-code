@@ -193,7 +193,7 @@ interface AppState {
   setSettingsModal: (open: boolean) => void;
 
   selectWorkspace: () => Promise<void>;
-  openWorkspacePath: (path: string) => Promise<void>;
+  openWorkspacePath: (path: string, silent?: boolean) => Promise<boolean>;
   loadDir: (path: string, force?: boolean) => Promise<void>;
   toggleDir: (path: string) => Promise<void>;
   refreshTree: () => Promise<void>;
@@ -249,6 +249,8 @@ interface AppState {
   logoutAccount: () => Promise<void>;
   /** 真实执行 push（离线队列）+ pull（增量拉取）；silent=true 时不弹成功提示。 */
   syncNow: (opts?: { silent?: boolean }) => Promise<void>;
+  /** 把本地 SQLite 中最新数据（含云端刚拉回的全量应用数据）重新加载到界面并恢复工作区 / 会话。 */
+  syncHydrate: () => Promise<void>;
   resolveConflicts: (items: { collection: string; objectId: string; choice: CloudResolveChoice }[]) => Promise<boolean>;
   deleteCloudAccount: (password: string) => Promise<boolean>;
   exportCloudData: () => Promise<void>;
@@ -909,7 +911,7 @@ export const useApp = create<AppState>((set, get) => {
   return {
     ready: false,
     previewMode: !api.isDesktop,
-    appVersion: "0.1.8",
+    appVersion: "0.1.9",
     chaosPaths: null,
 
     providers: [],
@@ -991,6 +993,10 @@ export const useApp = create<AppState>((set, get) => {
               .catch(() => undefined);
           }
         });
+        // 后台定时拉取或其他设备写入后，后端通知前端立即把新数据加载到界面（无需手动点同步）。
+        api.onCloudDataChanged(() => {
+          void get().syncHydrate();
+        });
       }
       if (!terminalOutputBound) {
         terminalOutputBound = true;
@@ -1034,7 +1040,7 @@ export const useApp = create<AppState>((set, get) => {
           }
         }
         const model = prov ? (prov.models.some((m) => m.id === settings.defaultModel) ? settings.defaultModel : prov.defaultModel || prov.models[0]?.id || "") : "";
-        const info = await api.appInfo().catch(() => ({ version: "0.1.8", platform: "windows-x64", chaosRoot: paths.root }));
+        const info = await api.appInfo().catch(() => ({ version: "0.1.9", platform: "windows-x64", chaosRoot: paths.root }));
 
         set({
           chaosPaths: paths,
@@ -1053,7 +1059,7 @@ export const useApp = create<AppState>((set, get) => {
           automations,
           account,
           syncState,
-          appVersion: info.version || "0.1.8",
+          appVersion: info.version || "0.1.9",
           ready: true,
         });
 
@@ -1224,7 +1230,7 @@ export const useApp = create<AppState>((set, get) => {
       if (!path) return;
       await get().openWorkspacePath(path);
     },
-    openWorkspacePath: async (path) => {
+    openWorkspacePath: async (path, silent) => {
       try {
         const ws = await api.workspaceOpen(path);
         const projects = await api.workspaceList();
@@ -1243,8 +1249,10 @@ export const useApp = create<AppState>((set, get) => {
         await get().loadDir("");
         await get().refreshGit();
         await get().refreshCheckpoints();
+        return true;
       } catch (e) {
-        get().toast("error", "打开工作区失败", errMsg(e));
+        if (!silent) get().toast("error", "打开工作区失败", errMsg(e));
+        return false;
       }
     },
     loadDir: async (path, force) => {
@@ -1863,9 +1871,13 @@ export const useApp = create<AppState>((set, get) => {
       try {
         const account = await api.accountRegister(input);
         set({ account });
-        get().toast("success", "注册成功", `已登录 ${account.email}，正在同步本地数据…`);
+        get().toast("success", "注册成功", `已登录 ${account.email}，正在同步数据…`);
         await get().refreshAccount();
-        window.setTimeout(() => void get().syncNow({ silent: true }), 150);
+        // 登录后立即执行一次 push + pull；若云端已有该账号数据会自动全量恢复并刷新界面。
+        await get().syncNow({ silent: true });
+        if (get().syncState?.status === "synced") {
+          get().toast("success", "云端同步完成", "云端数据已自动拉取到本机");
+        }
         return true;
       } catch (e) {
         get().toast("error", "注册失败", errMsg(e));
@@ -1876,9 +1888,13 @@ export const useApp = create<AppState>((set, get) => {
       try {
         const account = await api.accountLogin(input);
         set({ account });
-        get().toast("success", "登录成功", `欢迎回来，${account.displayName || account.email}，正在拉取云端数据…`);
+        get().toast("success", "登录成功", `欢迎回来，${account.displayName || account.email}，正在自动恢复云端数据…`);
         await get().refreshAccount();
-        window.setTimeout(() => void get().syncNow({ silent: true }), 150);
+        // 登录后立即自动执行 push + pull：即使刚删除 .chaos / 换新设备，也会把云端全部对话与应用数据拉回并展示。
+        await get().syncNow({ silent: true });
+        if (get().syncState?.status === "synced") {
+          get().toast("success", "云端数据已恢复", "已自动拉取全部对话与应用数据");
+        }
         return true;
       } catch (e) {
         get().toast("error", "登录失败", errMsg(e));
@@ -1902,6 +1918,10 @@ export const useApp = create<AppState>((set, get) => {
         const res = await api.syncNow();
         set({ syncState: res.state });
         const st = res.state;
+        // 云端有新对象应用到本机（首次登录恢复 / 其他设备修改 / 离线补同步）：立即刷新界面数据。
+        if ((res.pulled || 0) > 0) {
+          await get().syncHydrate();
+        }
         if (st.status === "logged_out") {
           await get().refreshAccount();
           get().toast("warning", "登录已失效", res.message || "请重新登录云同步账号");
@@ -1922,6 +1942,85 @@ export const useApp = create<AppState>((set, get) => {
         set({ syncBusy: false });
       }
     },
+    syncHydrate: async () => {
+      try {
+        const [settings, providers, vaultList, projects, threads, tasks, checkpoints, approvals, todos, notes, automations] = await Promise.all([
+          api.settingsGet(),
+          api.providerList(),
+          api.vaultStatus(),
+          api.workspaceList(),
+          api.threadList(),
+          api.taskList(),
+          api.checkpointList(),
+          api.approvalList(),
+          api.todoList().catch(() => [] as Todo[]),
+          api.knowledgeList().catch(() => [] as KnowledgeNote[]),
+          api.automationList().catch(() => [] as Automation[]),
+        ]);
+        const vault: Record<string, VaultStatus> = {};
+        vaultList.forEach((v) => (vault[v.providerId] = v));
+        const cur = get();
+        let providerId = settings.defaultProvider || cur.selectedProviderId || "deepseek";
+        let prov = providers.find((p) => p.id === providerId);
+        if (!prov || prov.status !== "ready") {
+          const ready = providers.filter((p) => p.status === "ready").sort((a, b) => a.priority - b.priority)[0];
+          if (ready) {
+            providerId = ready.id;
+            prov = ready;
+          }
+        }
+        const model = prov
+          ? prov.models.some((m) => m.id === settings.defaultModel)
+            ? settings.defaultModel
+            : prov.defaultModel || prov.models[0]?.id || ""
+          : cur.selectedModel;
+        set({
+          settings,
+          providers,
+          vault,
+          projects,
+          threads,
+          tasks,
+          checkpoints,
+          approvals: approvals.filter((a) => a.status === "pending" || a.status === "approved"),
+          todos,
+          notes,
+          automations,
+          selectedProviderId: providerId,
+          selectedModel: model,
+        });
+
+        // 恢复工作区：优先云端记录的 lastWorkspaceId，其次当前工作区，最后第一个工作区；路径不存在时自动尝试下一个。
+        const running = Object.values(get().runningThreads).some(Boolean);
+        const wsNow = get().workspace;
+        const candidates: typeof projects = [];
+        const pushCand = (p?: (typeof projects)[number]) => {
+          if (p && !candidates.some((c) => c.path === p.path)) candidates.push(p);
+        };
+        pushCand(projects.find((p) => p.id === settings.lastWorkspaceId));
+        if (wsNow) pushCand(projects.find((p) => p.path === wsNow.path));
+        pushCand(projects[0]);
+        const needOpen = !wsNow || !projects.some((p) => p.path === wsNow.path) || (candidates[0] && candidates[0].path !== wsNow.path);
+        if (needOpen && candidates.length) {
+          for (const cand of candidates) {
+            const opened = await get().openWorkspacePath(cand.path, true);
+            if (opened) break;
+          }
+        }
+
+        // 恢复会话：当前会话仍存在且未在运行中则刷新消息；否则自动选中最近更新的会话。
+        const st = get();
+        const activeOk = !!st.activeThreadId && st.threads.some((t) => t.id === st.activeThreadId);
+        if (!running) {
+          if (activeOk && st.activeThreadId) await get().selectThread(st.activeThreadId);
+          else if (st.threads[0]) await get().selectThread(st.threads[0].id);
+        } else if (!activeOk && st.threads[0]) {
+          set({ activeThreadId: st.threads[0].id });
+        }
+      } catch {
+        /* 刷新失败时保留下一次同步再刷新 */
+      }
+    },
     resolveConflicts: async (items) => {
       if (!items.length) return false;
       set({ syncBusy: true });
@@ -1936,6 +2035,7 @@ export const useApp = create<AppState>((set, get) => {
         } else {
           get().toast("warning", "冲突处理结果", res.message);
         }
+        await get().syncHydrate();
         await get().refreshAudits();
         return res.ok;
       } catch (e) {

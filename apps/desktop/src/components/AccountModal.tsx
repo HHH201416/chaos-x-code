@@ -26,8 +26,13 @@ const COLLECTION_LABELS: Record<string, string> = {
   projects: "工作区",
   threads: "会话",
   messages: "消息",
+  tool_calls: "工具调用",
   todos: "待办",
-  settings: "偏好设置",
+  plans: "计划",
+  tasks: "任务",
+  knowledge_notes: "知识笔记",
+  automations: "自动化",
+  settings: "设置",
   provider_metadata: "服务商元数据",
   checkpoints: "检查点",
 };
@@ -36,7 +41,12 @@ const COUNT_ITEMS: [string, string][] = [
   ["projects", "工作区"],
   ["threads", "会话"],
   ["messages", "消息"],
+  ["tool_calls", "工具调用"],
   ["todos", "待办"],
+  ["plans", "计划"],
+  ["tasks", "任务"],
+  ["knowledge_notes", "知识笔记"],
+  ["automations", "自动化"],
   ["settings", "设置"],
   ["provider_metadata", "服务商"],
   ["checkpoints", "检查点"],
@@ -152,6 +162,8 @@ export function AccountModal() {
       if (ok) {
         setPassword("");
         await refreshAccount();
+        // 登录 / 注册后数据已自动拉取并恢复到界面，直接关闭面板展示结果。
+        setOpen(false);
       }
     } finally {
       setBusy(false);
@@ -461,7 +473,7 @@ export function AccountModal() {
                     <div className="rounded-[9px] border border-[rgba(252,165,165,0.28)] bg-[rgba(127,29,29,0.14)] p-2.5">
                       <div className="text-[11px] font-semibold text-[#fecaca]">确认删除云端账号？</div>
                       <div className="mt-1 text-[10.5px] leading-relaxed text-[var(--text-sub)]">
-                        云端所有同步数据（projects / threads / messages / todos / settings 等）将被永久清除，账号无法再次登录；本机数据保留，但会清除本地同步账本。请输入当前密码确认：
+                        云端所有同步数据（工作区、会话、消息、工具调用、待办、计划、任务、知识笔记、自动化、设置等）将被永久清除，账号无法再次登录；这是唯一会删除云端数据的操作，退出登录不会删除。本机数据保留，但会清除本地同步账本。请输入当前密码确认：
                       </div>
                       <div className="mt-2 flex items-center gap-2">
                         <input
@@ -559,7 +571,8 @@ export function AccountModal() {
                 {authMode === "register" ? "注册并登录" : "登录"}
               </button>
               <div className="sys-note leading-relaxed">
-                登录后自动拉取云端数据（projects / threads / messages / todos / 偏好设置）；本地已有数据会按对象逐个上传。登录令牌仅在
+                登录后<strong className="text-[var(--text-main)]">无需任何点击</strong>，自动把云端保存的全部对话与应用数据（工作区、会话、消息、工具调用、待办、计划、任务、知识笔记、自动化、全部设置）拉回本机并打开最近的工作区与会话 ——
+                即使刚删除 <span className="mono">.chaos</span> 或换了新电脑，登录同一账号即可完整恢复。退出登录不会删除云端账号与数据。登录令牌仅在
                 <span className="mono"> %USERPROFILE%\.chaos\cloud\ </span>中以 AES-256-GCM 加密保存，不写入日志与 Git。
               </div>
             </div>
@@ -572,30 +585,33 @@ export function AccountModal() {
               同步范围与隐私
             </div>
             <div className="grid grid-cols-2 gap-1 text-[11px] leading-relaxed text-[var(--text-sub)]">
-              <div className="flex items-center gap-1.5">
-                <Check size={12} className="text-[#86efac]" />
-                同步：projects / threads / messages
+              <div className="flex items-start gap-1.5">
+                <Check size={12} className="mt-[3px] flex-shrink-0 text-[#86efac]" />
+                同步：工作区 / 会话 / 消息 / 工具调用
               </div>
-              <div className="flex items-center gap-1.5">
-                <Check size={12} className="text-[#86efac]" />
-                同步：todos / 偏好设置 / 服务商元数据
+              <div className="flex items-start gap-1.5">
+                <Check size={12} className="mt-[3px] flex-shrink-0 text-[#86efac]" />
+                同步：待办 / 计划 / 任务 / 知识笔记 / 自动化
               </div>
-              <div className="flex items-center gap-1.5">
-                <Check size={12} className="text-[#86efac]" />
-                同步：检查点元数据（不含文件内容）
+              <div className="flex items-start gap-1.5">
+                <Check size={12} className="mt-[3px] flex-shrink-0 text-[#86efac]" />
+                同步：全部设置 / 服务商元数据 / 检查点元数据
               </div>
-              <div className="flex items-center gap-1.5">
-                <CloudOff size={12} className="text-[#fca5a5]" />
+              <div className="flex items-start gap-1.5">
+                <Check size={12} className="mt-[3px] flex-shrink-0 text-[#86efac]" />
+                删除 .chaos 或换设备：登录即自动全量恢复
+              </div>
+              <div className="flex items-start gap-1.5">
+                <CloudOff size={12} className="mt-[3px] flex-shrink-0 text-[#fca5a5]" />
                 不同步：API Key / vault / .env / 私钥
               </div>
-              <div className="flex items-center gap-1.5">
-                <CloudOff size={12} className="text-[#fca5a5]" />
+              <div className="flex items-start gap-1.5">
+                <CloudOff size={12} className="mt-[3px] flex-shrink-0 text-[#fca5a5]" />
                 不同步：代码工作区文件
               </div>
-              <div className="flex items-center gap-1.5">
-                <CloudOff size={12} className="text-[#fca5a5]" />
-                不同步：安全策略设置（权限 / 白名单）
-              </div>
+            </div>
+            <div className="mt-2 text-[10.5px] leading-relaxed text-[var(--text-faint)]">
+              账号与数据保存在云端（华为云 SQLite），只有「删除云端账号」才会清除；退出登录、卸载重装或删除 .chaos 都不会丢失云端数据与账号。
             </div>
           </div>
         </div>

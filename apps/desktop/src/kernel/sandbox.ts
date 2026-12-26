@@ -69,7 +69,7 @@ const RUNNER_JS = String.raw`
         var ex = moduleObj.exports || exportsObj;
         var reg = ex.register || exportsObj.register;
         if (typeof reg !== "function") throw new Error("未导出 register(on, options) 函数");
-        reg(on, { modId: modId, version: "1.0.0", appVersion: "0.1.8" });
+        reg(on, { modId: modId, version: "1.0.0", appVersion: "0.1.9" });
         mods.push({ id: modId, hooks: hooks });
       } catch (err) {
         errors.push({ modId: modId, message: String((err && err.message) || err) });

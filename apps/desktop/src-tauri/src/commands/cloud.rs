@@ -4,14 +4,16 @@
 //! - 登录后 access / refresh token 使用 AES-256-GCM 加密保存于
 //!   `%USERPROFILE%\.chaos\cloud\session.json`，密钥在同目录 `session.key`；
 //!   Token、密码、API Key 绝不写入日志、Git、导出文件或任何界面回显。
-//! - 本地 SQLite 触发器（见 `db.rs`）把 projects / threads / messages / todos /
-//!   settings / provider_metadata / checkpoints 的变更写入 `sync_outbox`，
+//! - 本地 SQLite 触发器（见 `db.rs`）把 12 类应用数据（projects / threads /
+//!   messages / tool_calls / todos / plans / tasks / knowledge_notes / automations /
+//!   settings / provider_metadata / checkpoints）的变更写入 `sync_outbox`，
 //!   断网时继续记录，联网后按插入顺序批量 push（带 baseRevision）。
 //! - pull 按 `sinceRevision` 增量分页；回放云端数据时关闭触发器避免回环。
+//! - v0.1.9：已登录时每 10 秒后台静默拉取一次；登录 / 注册后立即全量同步并
+//!   由前端重新加载全部数据（删除 `.chaos` 或换新设备登录即自动恢复）。
 //! - 同一对象两端都改：push 返回 conflict，本地保留待解决状态，等待用户选择
 //!   `local` / `remote` / `merge` 后再调用 `/api/sync/resolve`。
-//! - 绝不包含：API Key、vault、`.env`、代码工作区文件、签名私钥；
-//!   安全策略类设置（完全权限 / 审批模式 / 命令白名单 / Mod 自动应用）也不同步。
+//! - 绝不包含：API Key、vault、`.env`、代码工作区文件、签名私钥。
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -53,27 +55,26 @@ const MAX_PULL_PAGES: usize = 200;
 /// 数据变更后自动同步的防抖间隔。
 const SYNC_DEBOUNCE_MS: i64 = 5_000;
 
-/// 可跨设备同步的设置项。安全策略类设置（approvalMode / fullAccess /
-/// commandWhitelist / workspaceRestriction / selfModifyAutoApply）不同步，
-/// 避免一台设备放宽权限后影响另一台设备。
-const SYNCABLE_SETTINGS: &[&str] = &[
-    "chatMode",
-    "defaultProvider",
-    "defaultModel",
-    "networkHealthCheck",
-    "workbuddyConsent",
-];
-const SYNCABLE_SETTINGS_SQL: &str = "'chatMode','defaultProvider','defaultModel','networkHealthCheck','workbuddyConsent'";
-
+/// 全量应用数据集合（v0.1.9）：除 API Key / vault / .env / 私钥 / 代码工作区文件 /
+/// 审批原文外，工作区、会话、消息、工具调用、待办、计划、任务、知识笔记、自动化、
+/// 全部设置、服务商元数据与检查点元数据都参与同步。
 const ALL_COLLECTIONS: &[&str] = &[
     "projects",
     "threads",
     "messages",
+    "tool_calls",
     "todos",
+    "plans",
+    "tasks",
+    "knowledge_notes",
+    "automations",
     "settings",
     "provider_metadata",
     "checkpoints",
 ];
+
+/// 已登录时后台自动增量拉取的间隔（即使本机没有待推送改动，也会定期拉取其他设备的修改）。
+const AUTO_PULL_INTERVAL_MS: i64 = 10_000;
 
 /// 串行化所有会修改同步状态的操作（手动同步、自动同步、冲突解决）。
 static CLOUD_LOCK: AsyncMutex<()> = AsyncMutex::const_new(());
@@ -698,6 +699,8 @@ impl SyncEngine {
             ok: false,
             message,
             state: view,
+            pulled: 0,
+            pushed: 0,
         }
     }
 }
@@ -796,10 +799,6 @@ fn is_known_collection(c: &str) -> bool {
     ALL_COLLECTIONS.contains(&c)
 }
 
-fn is_syncable_setting(key: &str) -> bool {
-    SYNCABLE_SETTINGS.contains(&key)
-}
-
 /* ============================ outbox / 账本 ============================ */
 
 #[derive(Debug, Clone)]
@@ -835,41 +834,14 @@ struct ResolveStats {
     errors: Vec<String>,
 }
 
-/// 删除永不同步的设置项对应的 outbox 行，避免“待同步”计数虚高。
-fn purge_unsyncable_outbox(conn: &Connection) -> Result<(), String> {
-    conn.execute(
-        &format!(
-            "DELETE FROM sync_outbox WHERE collection = 'settings' AND object_id NOT IN ({})",
-            SYNCABLE_SETTINGS_SQL
-        ),
-        [],
-    )
-    .map(|_| ())
-    .map_err(|e| e.to_string())
-}
-
 fn pending_outbox_count(conn: &Connection) -> Result<i64, String> {
-    conn.query_row(
-        &format!(
-            "SELECT COUNT(*) FROM sync_outbox WHERE NOT (collection = 'settings' AND object_id NOT IN ({}))",
-            SYNCABLE_SETTINGS_SQL
-        ),
-        [],
-        |r| r.get(0),
-    )
-    .map_err(|e| e.to_string())
+    conn.query_row("SELECT COUNT(*) FROM sync_outbox", [], |r| r.get(0))
+        .map_err(|e| e.to_string())
 }
 
 fn latest_outbox_ms(conn: &Connection) -> i64 {
     let text: Option<String> = conn
-        .query_row(
-            &format!(
-                "SELECT MAX(updated_at) FROM sync_outbox WHERE NOT (collection = 'settings' AND object_id NOT IN ({}))",
-                SYNCABLE_SETTINGS_SQL
-            ),
-            [],
-            |r| r.get(0),
-        )
+        .query_row("SELECT MAX(updated_at) FROM sync_outbox", [], |r| r.get(0))
         .optional()
         .ok()
         .flatten();
@@ -942,7 +914,6 @@ fn settle_outbox(conn: &Connection, p: &PushedRef, new_base: Option<i64>) -> Res
 }
 
 fn collect_push_batch(conn: &Connection, limit: usize) -> Result<(Vec<Value>, Vec<PushedRef>, Vec<String>), String> {
-    purge_unsyncable_outbox(conn)?;
     let rows: Vec<(String, String, String, Option<String>, Option<i64>, String)> = {
         let mut stmt = conn
             .prepare("SELECT collection, object_id, op, payload_json, base_revision, updated_at FROM sync_outbox ORDER BY id ASC LIMIT ?1")
@@ -1181,14 +1152,27 @@ fn delete_local_object(conn: &Connection, collection: &str, object_id: &str) -> 
         "messages" => {
             conn.execute("DELETE FROM messages WHERE id = ?1", params![object_id]).map_err(|e| e.to_string())?;
         }
+        "tool_calls" => {
+            conn.execute("DELETE FROM tool_calls WHERE id = ?1", params![object_id]).map_err(|e| e.to_string())?;
+        }
         "todos" => {
             conn.execute("DELETE FROM todos WHERE id = ?1", params![object_id]).map_err(|e| e.to_string())?;
         }
+        "plans" => {
+            conn.execute("DELETE FROM plans WHERE thread_id = ?1", params![object_id]).map_err(|e| e.to_string())?;
+        }
+        "tasks" => {
+            conn.execute("DELETE FROM tasks WHERE id = ?1", params![object_id]).map_err(|e| e.to_string())?;
+        }
+        "knowledge_notes" => {
+            conn.execute("DELETE FROM knowledge_notes WHERE id = ?1", params![object_id]).map_err(|e| e.to_string())?;
+        }
+        "automations" => {
+            conn.execute("DELETE FROM automations WHERE id = ?1", params![object_id]).map_err(|e| e.to_string())?;
+        }
         "settings" => {
-            if is_syncable_setting(object_id) {
-                conn.execute("DELETE FROM settings WHERE key = ?1", params![object_id])
-                    .map_err(|e| e.to_string())?;
-            }
+            conn.execute("DELETE FROM settings WHERE key = ?1", params![object_id])
+                .map_err(|e| e.to_string())?;
         }
         "provider_metadata" => {
             conn.execute("DELETE FROM providers WHERE id = ?1", params![object_id]).map_err(|e| e.to_string())?;
@@ -1304,17 +1288,171 @@ fn upsert_local_object(
                 Some(v) => Some(v.to_string()),
             };
             let tool_call_id = opt_str(payload, "toolCallId");
+            let reasoning_ms: Option<i64> = match payload.get("reasoningMs") {
+                Some(Value::Number(n)) => n.as_i64(),
+                Some(Value::String(s)) => s.parse::<i64>().ok(),
+                _ => None,
+            };
             let created = {
                 let v = val_str(payload, "createdAt");
                 if v.is_empty() { updated_at.to_string() } else { v }
             };
             conn.execute(
-                "INSERT INTO messages (id, thread_id, role, content, reasoning, tool_calls, tool_call_id, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                "INSERT INTO messages (id, thread_id, role, content, reasoning, tool_calls, tool_call_id, reasoning_ms, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
                  ON CONFLICT(id) DO UPDATE SET thread_id = excluded.thread_id, role = excluded.role,
                    content = excluded.content, reasoning = excluded.reasoning, tool_calls = excluded.tool_calls,
-                   tool_call_id = excluded.tool_call_id, created_at = excluded.created_at",
-                params![id, thread_id, role, content, reasoning, tool_calls, tool_call_id, created],
+                   tool_call_id = excluded.tool_call_id, reasoning_ms = excluded.reasoning_ms,
+                   created_at = excluded.created_at",
+                params![id, thread_id, role, content, reasoning, tool_calls, tool_call_id, reasoning_ms, created],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        "tool_calls" => {
+            let id = {
+                let v = val_str(payload, "id");
+                if v.is_empty() { object_id.to_string() } else { v }
+            };
+            let name = val_str(payload, "name");
+            let arguments = match payload.get("arguments") {
+                Some(Value::String(s)) => s.clone(),
+                Some(Value::Null) | None => "{}".to_string(),
+                Some(other) => other.to_string(),
+            };
+            let status = {
+                let v = val_str(payload, "status");
+                if v.is_empty() { "done".to_string() } else { v }
+            };
+            let created = {
+                let v = val_str(payload, "createdAt");
+                if v.is_empty() { updated_at.to_string() } else { v }
+            };
+            conn.execute(
+                "INSERT INTO tool_calls (id, thread_id, name, arguments, status, result, error, approval_id, checkpoint_id, created_at, finished_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                 ON CONFLICT(id) DO UPDATE SET thread_id = excluded.thread_id, name = excluded.name,
+                   arguments = excluded.arguments, status = excluded.status, result = excluded.result,
+                   error = excluded.error, approval_id = excluded.approval_id, checkpoint_id = excluded.checkpoint_id,
+                   created_at = excluded.created_at, finished_at = excluded.finished_at",
+                params![
+                    id,
+                    opt_str(payload, "threadId"),
+                    name,
+                    arguments,
+                    status,
+                    opt_str(payload, "result"),
+                    opt_str(payload, "error"),
+                    opt_str(payload, "approvalId"),
+                    opt_str(payload, "checkpointId"),
+                    created,
+                    opt_str(payload, "finishedAt")
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        "plans" => {
+            let thread_id = {
+                let v = val_str(payload, "threadId");
+                if v.is_empty() { object_id.to_string() } else { v }
+            };
+            if thread_id.is_empty() {
+                return Err("plan 缺少 threadId".into());
+            }
+            let steps = match payload.get("stepsJson") {
+                Some(Value::String(s)) => s.clone(),
+                Some(Value::Array(_)) => payload.get("stepsJson").map(|v| v.to_string()).unwrap_or_else(|| "[]".into()),
+                Some(Value::Null) | None => match payload.get("steps") {
+                    Some(Value::String(s)) => s.clone(),
+                    Some(Value::Array(_)) => payload.get("steps").map(|v| v.to_string()).unwrap_or_else(|| "[]".into()),
+                    _ => "[]".into(),
+                },
+                Some(other) => other.to_string(),
+            };
+            conn.execute(
+                "INSERT INTO plans (thread_id, steps_json, updated_at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(thread_id) DO UPDATE SET steps_json = excluded.steps_json, updated_at = excluded.updated_at",
+                params![thread_id, steps, updated_at],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        "tasks" => {
+            let id = {
+                let v = val_str(payload, "id");
+                if v.is_empty() { object_id.to_string() } else { v }
+            };
+            let title = val_str(payload, "title");
+            let status = {
+                let v = val_str(payload, "status");
+                if v.is_empty() { "completed".to_string() } else { v }
+            };
+            let created = {
+                let v = val_str(payload, "createdAt");
+                if v.is_empty() { updated_at.to_string() } else { v }
+            };
+            let updated = {
+                let v = val_str(payload, "updatedAt");
+                if v.is_empty() { updated_at.to_string() } else { v }
+            };
+            conn.execute(
+                "INSERT INTO tasks (id, thread_id, title, status, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(id) DO UPDATE SET thread_id = excluded.thread_id, title = excluded.title,
+                   status = excluded.status, created_at = excluded.created_at, updated_at = excluded.updated_at",
+                params![id, opt_str(payload, "threadId"), title, status, created, updated],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        "knowledge_notes" => {
+            let id = {
+                let v = val_str(payload, "id");
+                if v.is_empty() { object_id.to_string() } else { v }
+            };
+            let title = val_str(payload, "title");
+            let content = val_str(payload, "content");
+            let tags = match payload.get("tags") {
+                Some(Value::String(s)) => if s.trim().is_empty() { "[]".to_string() } else { s.clone() },
+                Some(Value::Array(_)) => payload.get("tags").map(|v| v.to_string()).unwrap_or_else(|| "[]".into()),
+                _ => "[]".to_string(),
+            };
+            let created = {
+                let v = val_str(payload, "createdAt");
+                if v.is_empty() { updated_at.to_string() } else { v }
+            };
+            let updated = {
+                let v = val_str(payload, "updatedAt");
+                if v.is_empty() { updated_at.to_string() } else { v }
+            };
+            conn.execute(
+                "INSERT INTO knowledge_notes (id, title, content, tags, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(id) DO UPDATE SET title = excluded.title, content = excluded.content,
+                   tags = excluded.tags, created_at = excluded.created_at, updated_at = excluded.updated_at",
+                params![id, title, content, tags, created, updated],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        "automations" => {
+            let id = {
+                let v = val_str(payload, "id");
+                if v.is_empty() { object_id.to_string() } else { v }
+            };
+            let name = val_str(payload, "name");
+            let prompt = val_str(payload, "prompt");
+            let interval = val_i64(payload, "intervalMinutes", 0);
+            let enabled = if val_bool(payload, "enabled", true) { 1 } else { 0 };
+            let created = {
+                let v = val_str(payload, "createdAt");
+                if v.is_empty() { updated_at.to_string() } else { v }
+            };
+            let updated = {
+                let v = val_str(payload, "updatedAt");
+                if v.is_empty() { updated_at.to_string() } else { v }
+            };
+            conn.execute(
+                "INSERT INTO automations (id, name, prompt, interval_minutes, enabled, last_run_at, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                 ON CONFLICT(id) DO UPDATE SET name = excluded.name, prompt = excluded.prompt,
+                   interval_minutes = excluded.interval_minutes, enabled = excluded.enabled,
+                   last_run_at = excluded.last_run_at, created_at = excluded.created_at, updated_at = excluded.updated_at",
+                params![id, name, prompt, interval, enabled, opt_str(payload, "lastRunAt"), created, updated],
             )
             .map_err(|e| e.to_string())?;
         }
@@ -1363,9 +1501,6 @@ fn upsert_local_object(
                 let k = val_str(payload, "key");
                 if k.is_empty() { object_id.to_string() } else { k }
             };
-            if !is_syncable_setting(&key) {
-                return Ok(());
-            }
             let value = match payload.get("value") {
                 Some(Value::String(s)) => s.clone(),
                 Some(Value::Null) | None => {
@@ -1489,7 +1624,7 @@ fn apply_pull_objects(conn: &Connection, st: &mut StateFile, objects: &[Value]) 
         if collection.is_empty() || object_id.is_empty() || revision <= 0 {
             continue;
         }
-        if !is_known_collection(&collection) || (collection == "settings" && !is_syncable_setting(&object_id)) {
+        if !is_known_collection(&collection) {
             stats.skipped += 1;
             continue;
         }
@@ -1665,28 +1800,27 @@ pub(crate) async fn sync_now_core(
     emit: Option<&(dyn Fn(&SyncState) + Send + Sync)>,
 ) -> Result<SyncResult, String> {
     let _guard = CLOUD_LOCK.lock().await;
-    sync_now_locked(conn, cloud_dir, emit).await
+    sync_now_locked(conn, cloud_dir, emit, false).await
 }
 
 async fn sync_now_locked(
     conn: &Mutex<Connection>,
     cloud_dir: &Path,
     emit: Option<&(dyn Fn(&SyncState) + Send + Sync)>,
+    quiet_start: bool,
 ) -> Result<SyncResult, String> {
     let mut engine = SyncEngine::load(cloud_dir)?;
     if !engine.is_logged_in() {
         return Err("请先登录云同步账号".into());
-    }
-    {
-        let c = lock(conn);
-        purge_unsyncable_outbox(&c)?;
     }
     let mut st = load_state(cloud_dir);
     st.status = "syncing".into();
     st.last_attempt_at = Some(db::now_iso());
     st.last_error = None;
     save_state(cloud_dir, &st)?;
-    emit_current(conn, cloud_dir, emit);
+    if !quiet_start {
+        emit_current(conn, cloud_dir, emit);
+    }
 
     let mut pushed_total = 0usize;
     let mut unchanged_total = 0usize;
@@ -1815,6 +1949,8 @@ async fn sync_now_locked(
         ok: st.conflicts.is_empty() && st.last_error.is_none(),
         message,
         state: sync_view,
+        pulled: pulled_total,
+        pushed: pushed_total,
     })
 }
 
@@ -1916,6 +2052,8 @@ async fn resolve_conflicts_core(
             ok: false,
             message,
             state: view,
+            pulled: 0,
+            pushed: 0,
         });
     }
 
@@ -1964,6 +2102,8 @@ async fn resolve_conflicts_core(
         ok: st.conflicts.is_empty() && local_errors.is_empty(),
         message,
         state: view,
+        pulled: 0,
+        pushed: stats.resolved,
     })
 }
 
@@ -2223,6 +2363,12 @@ pub fn spawn_auto_sync(app: AppHandle) {
     });
 }
 
+fn parse_iso_ms(text: Option<&str>) -> i64 {
+    text.and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+        .map(|d| d.timestamp_millis())
+        .unwrap_or(0)
+}
+
 async fn auto_sync_tick(app: &AppHandle) {
     let state = app.state::<AppState>();
     let cloud_dir = cloud_dir(&state);
@@ -2241,38 +2387,38 @@ async fn auto_sync_tick(app: &AppHandle) {
     }
     let (pending, latest_ms) = {
         let c = lock(&state.conn);
-        let _ = purge_unsyncable_outbox(&c);
         (pending_outbox_count(&c).unwrap_or(0), latest_outbox_ms(&c))
     };
-    if pending <= 0 {
+    let last_sync_ms = parse_iso_ms(st.last_sync_at.as_deref());
+    // 无本地待推送修改时，也定期拉取其他设备写入的云端修改（WPS / 钉钉式自动同步）。
+    let due_pull = st.conflicts.is_empty() && now - last_sync_ms >= AUTO_PULL_INTERVAL_MS;
+    if pending <= 0 && !due_pull {
         return;
     }
-    // 待同步对象全部处于未解决冲突中：保持现状，等用户选择解决方案。
-    if !st.conflicts.is_empty() {
-        let c = lock(&state.conn);
-        let rows: Vec<(String, String)> = c
-            .prepare(
-                &format!(
-                    "SELECT collection, object_id FROM sync_outbox WHERE NOT (collection = 'settings' AND object_id NOT IN ({}))",
-                    SYNCABLE_SETTINGS_SQL
-                ),
-            )
-            .and_then(|mut s| {
-                s.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
-                    .and_then(|m| m.collect::<Result<Vec<_>, _>>())
-            })
-            .unwrap_or_default();
-        let all_conflicted = !rows.is_empty()
-            && rows
-                .iter()
-                .all(|(col, oid)| st.conflicts.iter().any(|c| c.collection == *col && c.object_id == *oid));
-        if all_conflicted {
+    let quiet_start = pending <= 0;
+    if pending > 0 {
+        // 待同步对象全部处于未解决冲突中：保持现状，等用户选择解决方案。
+        if !st.conflicts.is_empty() {
+            let c = lock(&state.conn);
+            let rows: Vec<(String, String)> = c
+                .prepare("SELECT collection, object_id FROM sync_outbox")
+                .and_then(|mut s| {
+                    s.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                        .and_then(|m| m.collect::<Result<Vec<_>, _>>())
+                })
+                .unwrap_or_default();
+            let all_conflicted = !rows.is_empty()
+                && rows
+                    .iter()
+                    .all(|(col, oid)| st.conflicts.iter().any(|c| c.collection == *col && c.object_id == *oid));
+            if all_conflicted {
+                return;
+            }
+        }
+        // 5 秒防抖：最近一次本地修改后至少静置 5 秒再自动推送。
+        if latest_ms > 0 && now - latest_ms < SYNC_DEBOUNCE_MS {
             return;
         }
-    }
-    // 5 秒防抖：最近一次本地修改后至少静置 5 秒再自动推送。
-    if latest_ms > 0 && now - latest_ms < SYNC_DEBOUNCE_MS {
-        return;
     }
     let guard = match CLOUD_LOCK.try_lock() {
         Ok(g) => g,
@@ -2281,7 +2427,14 @@ async fn auto_sync_tick(app: &AppHandle) {
     let emit = move |s: &SyncState| {
         let _ = app.emit("cloud://sync-state", s);
     };
-    let _ = sync_now_locked(&state.conn, &cloud_dir, Some(&emit)).await;
+    if let Ok(res) = sync_now_locked(&state.conn, &cloud_dir, Some(&emit), quiet_start).await {
+        if res.pulled > 0 {
+            let _ = app.emit(
+                "cloud://data-changed",
+                json!({ "pulled": res.pulled, "revision": res.state.revision, "source": "auto" }),
+            );
+        }
+    }
     drop(guard);
 }
 
@@ -2540,15 +2693,19 @@ mod tests {
             [],
         )
         .unwrap();
-        // projects/threads/messages/todos/chatMode/provider_metadata = 6；approvalMode 永不同步
-        assert_eq!(pending_outbox_count(&conn).unwrap(), 6);
+        // v0.1.9：全部应用设置都参与同步（含 approvalMode）：
+        // projects / threads / messages / todos / chatMode / approvalMode / provider_metadata = 7
+        assert_eq!(pending_outbox_count(&conn).unwrap(), 7);
 
         let (objects, refs, errs) = collect_push_batch(&conn, 100).unwrap();
         assert!(errs.is_empty());
-        assert_eq!(objects.len(), 6);
-        assert!(objects
+        assert_eq!(objects.len(), 7);
+        let setting_ids: Vec<&str> = objects
             .iter()
-            .all(|o| o["collection"] != "settings" || o["objectId"] == "chatMode"));
+            .filter(|o| o["collection"] == "settings")
+            .filter_map(|o| o["objectId"].as_str())
+            .collect();
+        assert!(setting_ids.contains(&"chatMode") && setting_ids.contains(&"approvalMode"));
         let serialized = serde_json::to_string(&objects).unwrap();
         assert!(!serialized.contains("apiKey"));
         assert!(!serialized.contains("api_key"));
@@ -2565,22 +2722,23 @@ mod tests {
             ..Default::default()
         };
         let resp = json!({
-            "revision": 6,
+            "revision": 7,
             "applied": [
                 {"collection":"projects","objectId":"p1","revision":1,"updatedAt":"2026-01-01T00:00:01Z","deleted":false},
                 {"collection":"threads","objectId":"t1","revision":2,"updatedAt":"2026-01-01T00:00:01Z","deleted":false},
                 {"collection":"messages","objectId":"m1","revision":3,"updatedAt":"2026-01-01T00:00:01Z","deleted":false},
                 {"collection":"todos","objectId":"d1","revision":4,"updatedAt":"2026-01-01T00:00:01Z","deleted":false},
                 {"collection":"settings","objectId":"chatMode","revision":5,"updatedAt":"2026-01-01T00:00:01Z","deleted":false},
-                {"collection":"provider_metadata","objectId":"deepseek","revision":6,"updatedAt":"2026-01-01T00:00:01Z","deleted":false}
+                {"collection":"provider_metadata","objectId":"deepseek","revision":6,"updatedAt":"2026-01-01T00:00:01Z","deleted":false},
+                {"collection":"settings","objectId":"approvalMode","revision":7,"updatedAt":"2026-01-01T00:00:01Z","deleted":false}
             ],
             "unchanged": [], "conflicts": [], "rejected": []
         });
         let stats = apply_push_result(&conn, &mut st, &refs, &resp).unwrap();
-        assert_eq!(stats.applied, 6);
+        assert_eq!(stats.applied, 7);
         assert_eq!(pending_outbox_count(&conn).unwrap(), 0);
 
-        // 远端设备新增数据 + 修改待办 + 删除对象 + 非安全设置
+        // 远端设备新增数据 + 修改待办 + 删除对象 + 全部设置项
         let remote = vec![
             json!({"collection":"projects","objectId":"p2","revision":7,"updatedAt":"2026-01-02T00:00:00Z","deleted":false,"payload":{"id":"p2","name":"远端项目","path":"D:/remote","createdAt":"2026-01-02T00:00:00Z","lastOpenedAt":"2026-01-02T00:00:00Z"}}),
             json!({"collection":"threads","objectId":"t2","revision":8,"updatedAt":"2026-01-02T00:00:00Z","deleted":false,"payload":{"id":"t2","projectId":"p2","title":"远端线程","providerId":"deepseek","model":"deepseek-chat","status":"idle","createdAt":"2026-01-02T00:00:00Z","updatedAt":"2026-01-02T00:00:00Z"}}),
@@ -2594,16 +2752,16 @@ mod tests {
         ];
         let pull = apply_pull_objects(&conn, &mut st, &remote).unwrap();
         assert!(pull.errors.is_empty(), "{:?}", pull.errors);
-        assert_eq!(pull.applied, 6); // p2 t2 m2 d1 provider_metadata + 删除 cp-old
-        assert_eq!(pull.skipped, 3); // approvalMode/fullAccess 安全设置 + unknown 集合
+        assert_eq!(pull.applied, 8); // p2 t2 m2 d1 approvalMode fullAccess provider_metadata + 删除 cp-old
+        assert_eq!(pull.skipped, 1); // 仅 unknown 集合被跳过
         // 回放不产生 outbox 回环
         assert_eq!(pending_outbox_count(&conn).unwrap(), 0);
         let title: String = conn.query_row("SELECT title FROM todos WHERE id = 'd1'", [], |r| r.get(0)).unwrap();
         assert_eq!(title, "远端改过的待办");
         let approval: String = conn.query_row("SELECT value FROM settings WHERE key='approvalMode'", [], |r| r.get(0)).unwrap();
-        assert_eq!(approval, "full", "安全策略设置不得被云端覆盖");
+        assert_eq!(approval, "read-only", "v0.1.9 起全部设置项纳入同步");
         let full: String = conn.query_row("SELECT value FROM settings WHERE key='fullAccess'", [], |r| r.get(0)).unwrap();
-        assert_ne!(full, "true");
+        assert_eq!(full, "true");
         let msg_content: String = conn.query_row("SELECT content FROM messages WHERE id='m2'", [], |r| r.get(0)).unwrap();
         assert_eq!(msg_content, "来自云端");
         let tool_calls: Option<String> = conn.query_row("SELECT tool_calls FROM messages WHERE id='m2'", [], |r| r.get(0)).unwrap();
@@ -2763,6 +2921,134 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+
+    #[test]
+    fn fresh_database_restores_all_app_data_from_pull() {
+        let src_dir = temp_dir("restore-src");
+        let src = open_temp_db(&src_dir);
+        src.execute(
+            "INSERT INTO projects (id, name, path, created_at, last_opened_at) VALUES ('p1','全量恢复项目','D:/restore','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        src.execute(
+            "INSERT INTO threads (id, project_id, title, provider_id, model, status, created_at, updated_at) VALUES ('t1','p1','全量恢复会话','deepseek','deepseek-chat','idle','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        src.execute(
+            "INSERT INTO messages (id, thread_id, role, content, reasoning, tool_calls, tool_call_id, reasoning_ms, created_at) VALUES ('m1','t1','assistant','回答正文','思考过程','[{\"id\":\"c1\",\"name\":\"read_file\"}]',NULL,1200,'2026-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        src.execute(
+            "INSERT INTO tool_calls (id, thread_id, name, arguments, status, result, error, approval_id, checkpoint_id, created_at, finished_at) VALUES ('c1','t1','read_file','{\"path\":\"src/main.ts\"}','done','ok',NULL,'ap1','cp1','2026-01-01T00:00:00Z','2026-01-01T00:00:01Z')",
+            [],
+        )
+        .unwrap();
+        src.execute(
+            "INSERT INTO todos (id, title, notes, priority, due_at, completed, thread_id, project_id, created_at, updated_at) VALUES ('d1','恢复待办','备注','high',NULL,1,'t1','p1','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        src.execute(
+            "INSERT INTO plans (thread_id, steps_json, updated_at) VALUES ('t1','[{\"title\":\"步骤一\",\"status\":\"completed\"}]','2026-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        src.execute(
+            "INSERT INTO tasks (id, thread_id, title, status, created_at, updated_at) VALUES ('k1','t1','恢复任务','completed','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        src.execute(
+            "INSERT INTO knowledge_notes (id, title, content, tags, created_at, updated_at) VALUES ('n1','恢复笔记','笔记正文','[\"恢复\"]','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        src.execute(
+            "INSERT INTO automations (id, name, prompt, interval_minutes, enabled, last_run_at, created_at, updated_at) VALUES ('a1','恢复自动化','每日总结',60,1,NULL,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        src.execute(
+            "UPDATE settings SET value = 'auto', updated_at = '2026-01-01T00:00:00Z' WHERE key = 'approvalMode'",
+            [],
+        )
+        .unwrap();
+        src.execute(
+            "INSERT INTO settings (key, value, updated_at) VALUES ('lastWorkspaceId','p1','2026-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        src.execute(
+            "UPDATE providers SET enabled = 1, default_model = 'deepseek-reasoner', updated_at = '2026-01-01T00:00:00Z' WHERE id = 'deepseek'",
+            [],
+        )
+        .unwrap();
+
+        let (objects, _refs, errs) = collect_push_batch(&src, 500).unwrap();
+        assert!(errs.is_empty());
+        assert_eq!(objects.len(), 12, "应覆盖 12 类全量应用数据：{:?}", objects.iter().map(|o| format!("{}/{}", o["collection"], o["objectId"])).collect::<Vec<_>>());
+        let pull_objects: Vec<Value> = objects
+            .iter()
+            .enumerate()
+            .map(|(i, o)| {
+                json!({
+                    "collection": o["collection"],
+                    "objectId": o["objectId"],
+                    "revision": (i as i64) + 1,
+                    "updatedAt": "2026-02-01T00:00:00Z",
+                    "deleted": o["deleted"].as_bool().unwrap_or(false),
+                    "payload": o.get("payload").cloned().unwrap_or(Value::Null),
+                })
+            })
+            .collect();
+
+        // 等价于“删除 .chaos 后重新建库、登录同一账号从云端拉回全部数据”
+        let dst_dir = temp_dir("restore-dst");
+        let dst = open_temp_db(&dst_dir);
+        let mut st = StateFile {
+            account_id: Some("u-restore".into()),
+            status: "synced".into(),
+            ..Default::default()
+        };
+        let stats = apply_pull_objects(&dst, &mut st, &pull_objects).unwrap();
+        assert!(stats.errors.is_empty(), "{:?}", stats.errors);
+        assert_eq!(stats.applied, pull_objects.len());
+        assert_eq!(stats.skipped, 0);
+        assert_eq!(pending_outbox_count(&dst).unwrap(), 0, "云端回放不得触发 outbox");
+
+        let q = |sql: &str| -> String { dst.query_row(sql, [], |r| r.get(0)).unwrap() };
+        assert_eq!(q("SELECT name FROM projects WHERE id='p1'"), "全量恢复项目");
+        assert_eq!(q("SELECT title FROM threads WHERE id='t1'"), "全量恢复会话");
+        assert_eq!(q("SELECT content FROM messages WHERE id='m1'"), "回答正文");
+        assert_eq!(q("SELECT reasoning FROM messages WHERE id='m1'"), "思考过程");
+        assert_eq!(dst.query_row("SELECT reasoning_ms FROM messages WHERE id='m1'", [], |r| r.get::<_, Option<i64>>(0)).unwrap(), Some(1200));
+        assert!(q("SELECT tool_calls FROM messages WHERE id='m1'").contains("read_file"));
+        assert_eq!(q("SELECT name FROM tool_calls WHERE id='c1'"), "read_file");
+        assert_eq!(q("SELECT status FROM tool_calls WHERE id='c1'"), "done");
+        assert_eq!(q("SELECT result FROM tool_calls WHERE id='c1'"), "ok");
+        assert_eq!(q("SELECT title FROM todos WHERE id='d1'"), "恢复待办");
+        assert_eq!(dst.query_row("SELECT completed FROM todos WHERE id='d1'", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+        assert!(q("SELECT steps_json FROM plans WHERE thread_id='t1'").contains("步骤一"));
+        assert_eq!(q("SELECT title FROM tasks WHERE id='k1'"), "恢复任务");
+        assert_eq!(q("SELECT content FROM knowledge_notes WHERE id='n1'"), "笔记正文");
+        assert_eq!(q("SELECT name FROM automations WHERE id='a1'"), "恢复自动化");
+        assert_eq!(dst.query_row("SELECT interval_minutes FROM automations WHERE id='a1'", [], |r| r.get::<_, i64>(0)).unwrap(), 60);
+        assert_eq!(q("SELECT value FROM settings WHERE key='approvalMode'"), "auto");
+        assert_eq!(q("SELECT value FROM settings WHERE key='lastWorkspaceId'"), "p1");
+        assert_eq!(q("SELECT default_model FROM providers WHERE id='deepseek'"), "deepseek-reasoner");
+        let counts = compute_synced_counts(&dst);
+        assert_eq!(counts["projects"], 1);
+        assert_eq!(counts["tool_calls"], 1);
+        assert_eq!(counts["knowledge_notes"], 1);
+        assert_eq!(counts["automations"], 1);
+
+        let _ = fs::remove_dir_all(&src_dir);
+        let _ = fs::remove_dir_all(&dst_dir);
+    }
+
     #[tokio::test]
     async fn live_cloud_roundtrip() {
         if std::env::var("CHAOS_LIVE_CLOUD_TEST").ok().as_deref() != Some("1") {
@@ -2813,9 +3099,17 @@ mod tests {
             c.execute("INSERT INTO messages (id, thread_id, role, content, reasoning, tool_calls, tool_call_id, created_at) VALUES ('msg-rust-1','thread-rust-1','user','你好，云同步','',NULL,NULL,'2026-01-01T00:00:00Z')", []).unwrap();
             c.execute("INSERT INTO todos (id, title, notes, priority, due_at, completed, thread_id, project_id, created_at, updated_at) VALUES ('todo-rust-1','云端待办','', 'high', NULL, 0, NULL, 'proj-rust-1','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')", []).unwrap();
             c.execute("UPDATE settings SET value = 'build', updated_at = '2026-01-01T00:00:00Z' WHERE key = 'chatMode'", []).unwrap();
+            c.execute("UPDATE settings SET value = 'true', updated_at = '2026-01-01T00:00:00Z' WHERE key = 'fullAccess'", []).unwrap();
+            c.execute("INSERT INTO settings (key, value, updated_at) VALUES ('lastWorkspaceId','proj-rust-1','2026-01-01T00:00:00Z')", []).unwrap();
+            c.execute("INSERT INTO tool_calls (id, thread_id, name, arguments, status, result, error, approval_id, checkpoint_id, created_at, finished_at) VALUES ('tc-rust-1','thread-rust-1','write_file','{\"path\":\"a.txt\"}','done','ok',NULL,NULL,NULL,'2026-01-01T00:00:00Z','2026-01-01T00:00:01Z')", []).unwrap();
+            c.execute("INSERT INTO plans (thread_id, steps_json, updated_at) VALUES ('thread-rust-1','[{\"title\":\"步骤一\",\"status\":\"completed\"}]','2026-01-01T00:00:00Z')", []).unwrap();
+            c.execute("INSERT INTO tasks (id, thread_id, title, status, created_at, updated_at) VALUES ('task-rust-1','thread-rust-1','完成任务','completed','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')", []).unwrap();
+            c.execute("INSERT INTO knowledge_notes (id, title, content, tags, created_at, updated_at) VALUES ('note-rust-1','云端笔记','笔记正文','[\"rust\"]','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')", []).unwrap();
+            c.execute("INSERT INTO automations (id, name, prompt, interval_minutes, enabled, last_run_at, created_at, updated_at) VALUES ('auto-rust-1','每日总结','总结今天的进展',60,1,NULL,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')", []).unwrap();
         }
         let res_a = sync_now_core(&conn_a, &cloud_a, None).await.expect("同步 A 失败");
         assert!(res_a.ok, "{}", res_a.message);
+        assert!(res_a.pushed >= 12, "A 应推送全量应用数据，实际 {}", res_a.pushed);
         assert_eq!(res_a.state.status, "synced");
         assert_eq!(res_a.state.pending_outbox, 0);
         assert!(res_a.state.synced_counts["projects"].as_i64().unwrap_or(0) >= 1);
@@ -2842,6 +3136,14 @@ mod tests {
             assert_eq!(todo, "云端待办");
             let mode: String = c.query_row("SELECT value FROM settings WHERE key='chatMode'", [], |r| r.get(0)).unwrap();
             assert_eq!(mode, "build");
+            // 新设备（空库）登录即可拉回全部应用数据，无需手动操作
+            assert_eq!(c.query_row::<String, _, _>("SELECT name FROM tool_calls WHERE id='tc-rust-1'", [], |r| r.get(0)).unwrap(), "write_file");
+            assert!(c.query_row::<String, _, _>("SELECT steps_json FROM plans WHERE thread_id='thread-rust-1'", [], |r| r.get(0)).unwrap().contains("步骤一"));
+            assert_eq!(c.query_row::<String, _, _>("SELECT title FROM tasks WHERE id='task-rust-1'", [], |r| r.get(0)).unwrap(), "完成任务");
+            assert_eq!(c.query_row::<String, _, _>("SELECT content FROM knowledge_notes WHERE id='note-rust-1'", [], |r| r.get(0)).unwrap(), "笔记正文");
+            assert_eq!(c.query_row::<String, _, _>("SELECT name FROM automations WHERE id='auto-rust-1'", [], |r| r.get(0)).unwrap(), "每日总结");
+            assert_eq!(c.query_row::<String, _, _>("SELECT value FROM settings WHERE key='fullAccess'", [], |r| r.get(0)).unwrap(), "true");
+            assert_eq!(c.query_row::<String, _, _>("SELECT value FROM settings WHERE key='lastWorkspaceId'", [], |r| r.get(0)).unwrap(), "proj-rust-1");
             assert_eq!(pending_outbox_count(&c).unwrap(), 0, "拉取回放不得产生 outbox 回环");
         }
 
@@ -2942,6 +3244,27 @@ mod tests {
             .await;
         assert!(refresh_after_logout.is_err(), "退出登录后旧 refresh token 必须失效");
         assert_eq!(refresh_after_logout.err().unwrap().code, "REFRESH_INVALID");
+
+        // ---------- 退出登录不会删除云端账号与数据：全新设备（等价删除 .chaos）登录即可全量恢复 ----------
+        let dir_c = root.join("c");
+        let cloud_c = root.join("cloud-c");
+        fs::create_dir_all(&dir_c).unwrap();
+        let conn_c = Mutex::new(open_temp_db(&dir_c));
+        let acc_c = login_account(&cloud_c, &login_args).await.expect("退出登录后账号应仍可登录");
+        assert!(acc_c.logged_in);
+        let res_c = sync_now_core(&conn_c, &cloud_c, None).await.expect("新设备登录后自动拉取失败");
+        assert!(res_c.ok, "{}", res_c.message);
+        assert!(res_c.pulled >= 12, "新设备应自动拉回全部应用数据，实际 {}", res_c.pulled);
+        {
+            let c = conn_c.lock().unwrap();
+            assert_eq!(c.query_row::<String, _, _>("SELECT title FROM threads WHERE id='thread-rust-1'", [], |r| r.get(0)).unwrap(), "Rust 线程");
+            assert_eq!(c.query_row::<String, _, _>("SELECT content FROM messages WHERE id='msg-rust-1'", [], |r| r.get(0)).unwrap(), "你好，云同步");
+            assert_eq!(c.query_row::<String, _, _>("SELECT title FROM todos WHERE id='todo-rust-1'", [], |r| r.get(0)).unwrap(), "离线修改");
+            assert_eq!(c.query_row::<String, _, _>("SELECT name FROM tool_calls WHERE id='tc-rust-1'", [], |r| r.get(0)).unwrap(), "write_file");
+            assert_eq!(c.query_row::<String, _, _>("SELECT content FROM knowledge_notes WHERE id='note-rust-1'", [], |r| r.get(0)).unwrap(), "笔记正文");
+            assert_eq!(c.query_row::<String, _, _>("SELECT value FROM settings WHERE key='fullAccess'", [], |r| r.get(0)).unwrap(), "true");
+            assert_eq!(pending_outbox_count(&c).unwrap(), 0);
+        }
 
         // ---------- 删除账号：需密码；删除后不能登录，本地数据保留 ----------
         let bad_delete = delete_account_core(&conn_b, &cloud_b, "wrong-password").await;

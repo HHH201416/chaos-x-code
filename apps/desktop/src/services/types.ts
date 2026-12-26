@@ -465,6 +465,10 @@ export interface SyncResult {
   ok: boolean;
   message: string;
   state: SyncState;
+  /** 本次同步从云端实际应用到本机的对象数（>0 表示需要刷新界面数据）。 */
+  pulled: number;
+  /** 本次同步成功上传到云端的对象数。 */
+  pushed: number;
 }
 
 export interface CloudDevice {

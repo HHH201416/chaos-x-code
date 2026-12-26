@@ -9,10 +9,10 @@
   <link rel="icon" href="favicon.ico" sizes="any" />
   <link rel="icon" type="image/png" href="assets/logo.png" />
   <link rel="apple-touch-icon" href="assets/icon-1024.png" />
-  <meta property="og:title" content="Chaos X Code v0.1.8" />
+  <meta property="og:title" content="Chaos X Code v0.1.9" />
   <meta property="og:description" content="Windows 桌面 AI 编程工作台与本地编码 Agent：Diff 审批、终端审批、检查点回滚、Rust 后端密钥托管。" />
   <meta property="og:image" content="assets/icon-1024.png" />
-  <link rel="stylesheet" href="styles.css?v=0.1.8" />
+  <link rel="stylesheet" href="styles.css?v=0.1.9" />
 </head>
 <body>
 
@@ -21,7 +21,7 @@
     <a class="brand" href="#top">
       <img src="assets/logo.svg" alt="Chaos X Code logo" />
       <span>Chaos X Code</span>
-      <span class="ver" data-release="version">v0.1.8</span>
+      <span class="ver" data-release="version">v0.1.9</span>
     </a>
     <nav class="nav-links" aria-label="主导航">
       <a href="#features">能力</a>
@@ -39,7 +39,7 @@
     <!-- Hero -->
     <section class="hero" aria-labelledby="hero-title">
       <div>
-        <span class="eyebrow"><span class="dot"></span> v0.1.8 例行维护 · Windows x64 · 本地优先</span>
+        <span class="eyebrow"><span class="dot"></span> v0.1.9 全量云端同步与登录自动恢复 · Windows x64 · 本地优先</span>
         <h1 id="hero-title">把 AI 编程装进<br />你的 Windows 桌面</h1>
         <p class="lede">
           Chaos X Code 是一个<strong>桌面 AI 编程工作台 + 本地编码 Agent</strong>：选择工作区、下达指令，模型通过工具读取代码、提出修改；
@@ -72,7 +72,7 @@
         <div class="window-bar">
           <img src="assets/logo.svg" alt="" />
           <span class="title">Chaos X Code</span>
-          <span class="tag">v0.1.8 · 修复已知问题</span>
+          <span class="tag">v0.1.9 · 全量云端同步与自动恢复</span>
         </div>
         <div class="window-body">
           <div class="mock-col">
@@ -187,13 +187,13 @@
     <section id="download">
       <div class="section-head">
         <div class="kicker">Download</div>
-        <h2>下载 Chaos X Code <span class="mono" data-release="version" style="color:var(--accent-bright)">v0.1.8</span></h2>
+        <h2>下载 Chaos X Code <span class="mono" data-release="version" style="color:var(--accent-bright)">v0.1.9</span></h2>
         <p>Windows x64（Windows 10 1809+ / Windows 11）。安装包与绿色版二选一；开发者也可以通过 npm 一行命令获取。</p>
       </div>
       <div class="dl-grid">
         <div class="dl-card featured">
           <span class="badge">推荐 · 中文深色安装向导</span>
-          <h3>安装包 <span class="mono" style="font-size:12.5px;color:var(--text-sub)" data-release="setupName">ChaosXCode_Setup_v0.1.8.exe</span></h3>
+          <h3>安装包 <span class="mono" style="font-size:12.5px;color:var(--text-sub)" data-release="setupName">ChaosXCode_Setup_v0.1.9.exe</span></h3>
           <p class="sub">向导式安装，可选“完成后启动 Chaos X Code”与“打开 .chaos 配置目录”；支持静默安装 <code>/S</code>；卸载时可选保留 <code>.chaos</code> 数据。</p>
           <div class="size" data-release="setupSize">—</div>
           <a class="btn btn-primary" href="#" data-dl="setup">
@@ -343,6 +343,20 @@ chaos-x-code</pre>
         <h2>更新日志</h2>
       </div>
       <div>
+        <div class="log-item">
+          <div class="v">v0.1.9<small>全量云端同步与自动恢复</small></div>
+          <div>
+            <h4>登录即自动全量恢复 · 12 类应用数据云同步 · 账号与数据云端持久保存 · 定时自动拉取</h4>
+            <ul>
+              <li><b>登录即自动全量恢复（无需点击同步）</b>：同步范围从 7 类扩展为 12 类全量应用数据（项目 / 会话 / 消息 / 工具调用 / 待办 / 计划 / 任务 / 知识笔记 / 自动化 / 全部设置 / 服务商元数据 / 检查点元数据）。删除 <code>%USERPROFILE%\.chaos</code>、卸载重装或换新电脑后，登录同一账号即自动推送并拉取云端数据，自动选中最近的工作区与会话，像 WPS / 钉钉一样不用手动操作。</li>
+              <li><b>全部设置一并同步</b>：<code>settings</code> 不再只同步偏好项，<code>lastWorkspaceId</code>、审批模式、完全权限、聊天模式等全部键均随账号加密上传并在新设备回放；API Key、vault、<code>.env</code>、签名私钥与代码工作区文件仍永不上云。</li>
+              <li><b>账号与数据云端持久保存</b>：账号、会话、消息与全部应用数据保存在云端（华为云 SQLite），退出登录只吊销当前令牌、不删除账号与数据；只有「删除云端账号」才会清除，卸载 / 删 <code>.chaos</code> / 换设备都不会丢失账号与数据。</li>
+              <li><b>已登录后台自动拉取</b>：已登录时每 10 秒后台静默拉取其他设备的修改，拉取到新数据后自动重新加载界面并刷新当前工作区与会话，无需手动点同步；多设备同时编辑仍走原有冲突检测与保留本地 / 保留云端 / 合并。</li>
+              <li><b>登录后自动刷新</b>：登录 / 注册成功后自动同步并在状态为「已同步」时提示「云端数据已恢复 / 云端同步完成」，账号面板自动关闭；顶部栏与设置页新增全量同步范围说明。</li>
+              <li><b>发布配置</b>：更新清单 <code>latest.json</code>、安装包、绿色版 zip、官网与 CLI 发布配置同步升级至 v0.1.9；服务端已升级至 0.1.9 并同步上传安装包镜像。</li>
+            </ul>
+          </div>
+        </div>
         <div class="log-item">
           <div class="v">v0.1.8<small>修复已知问题</small></div>
           <div>
@@ -495,6 +509,6 @@ chaos-x-code</pre>
 </footer>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<script src="download.js?v=0.1.8"></script>
+<script src="download.js?v=0.1.9"></script>
 </body>
 </html>

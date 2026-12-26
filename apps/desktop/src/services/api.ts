@@ -472,6 +472,20 @@ export const api = {
       if (unlisten) unlisten();
     };
   },
+  /** 订阅后端“自动同步拉取到了云端新数据”事件，用于立即刷新界面（无需用户手动操作）。 */
+  onCloudDataChanged(handler: (payload: { pulled: number; revision: number; source?: string }) => void): () => void {
+    if (!isDesktop) return () => {};
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    void onEvent<{ pulled: number; revision: number; source?: string }>("cloud://data-changed", (p) => handler(p)).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      if (unlisten) unlisten();
+    };
+  },
 
   auditList(limit = 50): Promise<AuditLog[]> {
     return isDesktop ? call("audit_list", { limit }) : mockApi.auditList(limit);

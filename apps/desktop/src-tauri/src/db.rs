@@ -242,22 +242,24 @@ BEGIN
   ON CONFLICT(collection, object_id) DO UPDATE SET op = 'delete', payload_json = NULL, updated_at = excluded.updated_at, attempts = 0, last_error = NULL;
 END;
 
+DROP TRIGGER IF EXISTS trg_sync_messages_ai;
 CREATE TRIGGER IF NOT EXISTS trg_sync_messages_ai AFTER INSERT ON messages
 WHEN (SELECT applying FROM sync_apply_guard WHERE id = 1) = 0
 BEGIN
   INSERT INTO sync_outbox (collection, object_id, op, payload_json, base_revision, updated_at, created_at)
   VALUES ('messages', NEW.id, 'upsert',
-    json_object('id', NEW.id, 'threadId', NEW.thread_id, 'role', NEW.role, 'content', NEW.content, 'reasoning', NEW.reasoning, 'toolCalls', CASE WHEN NEW.tool_calls IS NULL OR NEW.tool_calls = '' THEN NULL WHEN json_valid(NEW.tool_calls) THEN json(NEW.tool_calls) ELSE NULL END, 'toolCallId', NEW.tool_call_id, 'createdAt', NEW.created_at),
+    json_object('id', NEW.id, 'threadId', NEW.thread_id, 'role', NEW.role, 'content', NEW.content, 'reasoning', NEW.reasoning, 'toolCalls', CASE WHEN NEW.tool_calls IS NULL OR NEW.tool_calls = '' THEN NULL WHEN json_valid(NEW.tool_calls) THEN json(NEW.tool_calls) ELSE NULL END, 'toolCallId', NEW.tool_call_id, 'reasoningMs', NEW.reasoning_ms, 'createdAt', NEW.created_at),
     (SELECT revision FROM sync_revisions WHERE collection = 'messages' AND object_id = NEW.id),
     strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
   ON CONFLICT(collection, object_id) DO UPDATE SET op = excluded.op, payload_json = excluded.payload_json, updated_at = excluded.updated_at, attempts = 0, last_error = NULL;
 END;
+DROP TRIGGER IF EXISTS trg_sync_messages_au;
 CREATE TRIGGER IF NOT EXISTS trg_sync_messages_au AFTER UPDATE ON messages
 WHEN (SELECT applying FROM sync_apply_guard WHERE id = 1) = 0
 BEGIN
   INSERT INTO sync_outbox (collection, object_id, op, payload_json, base_revision, updated_at, created_at)
   VALUES ('messages', NEW.id, 'upsert',
-    json_object('id', NEW.id, 'threadId', NEW.thread_id, 'role', NEW.role, 'content', NEW.content, 'reasoning', NEW.reasoning, 'toolCalls', CASE WHEN NEW.tool_calls IS NULL OR NEW.tool_calls = '' THEN NULL WHEN json_valid(NEW.tool_calls) THEN json(NEW.tool_calls) ELSE NULL END, 'toolCallId', NEW.tool_call_id, 'createdAt', NEW.created_at),
+    json_object('id', NEW.id, 'threadId', NEW.thread_id, 'role', NEW.role, 'content', NEW.content, 'reasoning', NEW.reasoning, 'toolCalls', CASE WHEN NEW.tool_calls IS NULL OR NEW.tool_calls = '' THEN NULL WHEN json_valid(NEW.tool_calls) THEN json(NEW.tool_calls) ELSE NULL END, 'toolCallId', NEW.tool_call_id, 'reasoningMs', NEW.reasoning_ms, 'createdAt', NEW.created_at),
     (SELECT revision FROM sync_revisions WHERE collection = 'messages' AND object_id = NEW.id),
     strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
   ON CONFLICT(collection, object_id) DO UPDATE SET op = excluded.op, payload_json = excluded.payload_json, updated_at = excluded.updated_at, attempts = 0, last_error = NULL;
@@ -302,8 +304,9 @@ BEGIN
   ON CONFLICT(collection, object_id) DO UPDATE SET op = 'delete', payload_json = NULL, updated_at = excluded.updated_at, attempts = 0, last_error = NULL;
 END;
 
+DROP TRIGGER IF EXISTS trg_sync_settings_ai;
 CREATE TRIGGER IF NOT EXISTS trg_sync_settings_ai AFTER INSERT ON settings
-WHEN (SELECT applying FROM sync_apply_guard WHERE id = 1) = 0 AND NEW.key NOT IN ('lastWorkspaceId')
+WHEN (SELECT applying FROM sync_apply_guard WHERE id = 1) = 0
 BEGIN
   INSERT INTO sync_outbox (collection, object_id, op, payload_json, base_revision, updated_at, created_at)
   VALUES ('settings', NEW.key, 'upsert', json_object('key', NEW.key, 'value', NEW.value),
@@ -311,8 +314,9 @@ BEGIN
     strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
   ON CONFLICT(collection, object_id) DO UPDATE SET op = excluded.op, payload_json = excluded.payload_json, updated_at = excluded.updated_at, attempts = 0, last_error = NULL;
 END;
+DROP TRIGGER IF EXISTS trg_sync_settings_au;
 CREATE TRIGGER IF NOT EXISTS trg_sync_settings_au AFTER UPDATE ON settings
-WHEN (SELECT applying FROM sync_apply_guard WHERE id = 1) = 0 AND NEW.key NOT IN ('lastWorkspaceId')
+WHEN (SELECT applying FROM sync_apply_guard WHERE id = 1) = 0
 BEGIN
   INSERT INTO sync_outbox (collection, object_id, op, payload_json, base_revision, updated_at, created_at)
   VALUES ('settings', NEW.key, 'upsert', json_object('key', NEW.key, 'value', NEW.value),
@@ -320,8 +324,9 @@ BEGIN
     strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
   ON CONFLICT(collection, object_id) DO UPDATE SET op = excluded.op, payload_json = excluded.payload_json, updated_at = excluded.updated_at, attempts = 0, last_error = NULL;
 END;
+DROP TRIGGER IF EXISTS trg_sync_settings_ad;
 CREATE TRIGGER IF NOT EXISTS trg_sync_settings_ad AFTER DELETE ON settings
-WHEN (SELECT applying FROM sync_apply_guard WHERE id = 1) = 0 AND OLD.key NOT IN ('lastWorkspaceId')
+WHEN (SELECT applying FROM sync_apply_guard WHERE id = 1) = 0
 BEGIN
   INSERT INTO sync_outbox (collection, object_id, op, payload_json, base_revision, updated_at, created_at)
   VALUES ('settings', OLD.key, 'delete', NULL,
@@ -377,6 +382,156 @@ BEGIN
   INSERT INTO sync_outbox (collection, object_id, op, payload_json, base_revision, updated_at, created_at)
   VALUES ('checkpoints', OLD.id, 'delete', NULL,
     (SELECT revision FROM sync_revisions WHERE collection = 'checkpoints' AND object_id = OLD.id),
+    strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  ON CONFLICT(collection, object_id) DO UPDATE SET op = 'delete', payload_json = NULL, updated_at = excluded.updated_at, attempts = 0, last_error = NULL;
+END;
+-- v0.1.9 全量应用数据同步：工具调用 / 计划 / 任务 / 知识笔记 / 自动化。
+CREATE TRIGGER IF NOT EXISTS trg_sync_tool_calls_ai AFTER INSERT ON tool_calls
+WHEN (SELECT applying FROM sync_apply_guard WHERE id = 1) = 0
+BEGIN
+  INSERT INTO sync_outbox (collection, object_id, op, payload_json, base_revision, updated_at, created_at)
+  VALUES ('tool_calls', NEW.id, 'upsert',
+    json_object('id', NEW.id, 'threadId', NEW.thread_id, 'name', NEW.name, 'arguments', NEW.arguments, 'status', NEW.status, 'result', NEW.result, 'error', NEW.error, 'approvalId', NEW.approval_id, 'checkpointId', NEW.checkpoint_id, 'createdAt', NEW.created_at, 'finishedAt', NEW.finished_at),
+    (SELECT revision FROM sync_revisions WHERE collection = 'tool_calls' AND object_id = NEW.id),
+    strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  ON CONFLICT(collection, object_id) DO UPDATE SET op = excluded.op, payload_json = excluded.payload_json, updated_at = excluded.updated_at, attempts = 0, last_error = NULL;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_sync_tool_calls_au AFTER UPDATE ON tool_calls
+WHEN (SELECT applying FROM sync_apply_guard WHERE id = 1) = 0
+BEGIN
+  INSERT INTO sync_outbox (collection, object_id, op, payload_json, base_revision, updated_at, created_at)
+  VALUES ('tool_calls', NEW.id, 'upsert',
+    json_object('id', NEW.id, 'threadId', NEW.thread_id, 'name', NEW.name, 'arguments', NEW.arguments, 'status', NEW.status, 'result', NEW.result, 'error', NEW.error, 'approvalId', NEW.approval_id, 'checkpointId', NEW.checkpoint_id, 'createdAt', NEW.created_at, 'finishedAt', NEW.finished_at),
+    (SELECT revision FROM sync_revisions WHERE collection = 'tool_calls' AND object_id = NEW.id),
+    strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  ON CONFLICT(collection, object_id) DO UPDATE SET op = excluded.op, payload_json = excluded.payload_json, updated_at = excluded.updated_at, attempts = 0, last_error = NULL;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_sync_tool_calls_ad AFTER DELETE ON tool_calls
+WHEN (SELECT applying FROM sync_apply_guard WHERE id = 1) = 0
+BEGIN
+  INSERT INTO sync_outbox (collection, object_id, op, payload_json, base_revision, updated_at, created_at)
+  VALUES ('tool_calls', OLD.id, 'delete', NULL,
+    (SELECT revision FROM sync_revisions WHERE collection = 'tool_calls' AND object_id = OLD.id),
+    strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  ON CONFLICT(collection, object_id) DO UPDATE SET op = 'delete', payload_json = NULL, updated_at = excluded.updated_at, attempts = 0, last_error = NULL;
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_sync_plans_ai AFTER INSERT ON plans
+WHEN (SELECT applying FROM sync_apply_guard WHERE id = 1) = 0
+BEGIN
+  INSERT INTO sync_outbox (collection, object_id, op, payload_json, base_revision, updated_at, created_at)
+  VALUES ('plans', NEW.thread_id, 'upsert',
+    json_object('threadId', NEW.thread_id, 'stepsJson', NEW.steps_json, 'updatedAt', NEW.updated_at),
+    (SELECT revision FROM sync_revisions WHERE collection = 'plans' AND object_id = NEW.thread_id),
+    strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  ON CONFLICT(collection, object_id) DO UPDATE SET op = excluded.op, payload_json = excluded.payload_json, updated_at = excluded.updated_at, attempts = 0, last_error = NULL;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_sync_plans_au AFTER UPDATE ON plans
+WHEN (SELECT applying FROM sync_apply_guard WHERE id = 1) = 0
+BEGIN
+  INSERT INTO sync_outbox (collection, object_id, op, payload_json, base_revision, updated_at, created_at)
+  VALUES ('plans', NEW.thread_id, 'upsert',
+    json_object('threadId', NEW.thread_id, 'stepsJson', NEW.steps_json, 'updatedAt', NEW.updated_at),
+    (SELECT revision FROM sync_revisions WHERE collection = 'plans' AND object_id = NEW.thread_id),
+    strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  ON CONFLICT(collection, object_id) DO UPDATE SET op = excluded.op, payload_json = excluded.payload_json, updated_at = excluded.updated_at, attempts = 0, last_error = NULL;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_sync_plans_ad AFTER DELETE ON plans
+WHEN (SELECT applying FROM sync_apply_guard WHERE id = 1) = 0
+BEGIN
+  INSERT INTO sync_outbox (collection, object_id, op, payload_json, base_revision, updated_at, created_at)
+  VALUES ('plans', OLD.thread_id, 'delete', NULL,
+    (SELECT revision FROM sync_revisions WHERE collection = 'plans' AND object_id = OLD.thread_id),
+    strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  ON CONFLICT(collection, object_id) DO UPDATE SET op = 'delete', payload_json = NULL, updated_at = excluded.updated_at, attempts = 0, last_error = NULL;
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_sync_tasks_ai AFTER INSERT ON tasks
+WHEN (SELECT applying FROM sync_apply_guard WHERE id = 1) = 0
+BEGIN
+  INSERT INTO sync_outbox (collection, object_id, op, payload_json, base_revision, updated_at, created_at)
+  VALUES ('tasks', NEW.id, 'upsert',
+    json_object('id', NEW.id, 'threadId', NEW.thread_id, 'title', NEW.title, 'status', NEW.status, 'createdAt', NEW.created_at, 'updatedAt', NEW.updated_at),
+    (SELECT revision FROM sync_revisions WHERE collection = 'tasks' AND object_id = NEW.id),
+    strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  ON CONFLICT(collection, object_id) DO UPDATE SET op = excluded.op, payload_json = excluded.payload_json, updated_at = excluded.updated_at, attempts = 0, last_error = NULL;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_sync_tasks_au AFTER UPDATE ON tasks
+WHEN (SELECT applying FROM sync_apply_guard WHERE id = 1) = 0
+BEGIN
+  INSERT INTO sync_outbox (collection, object_id, op, payload_json, base_revision, updated_at, created_at)
+  VALUES ('tasks', NEW.id, 'upsert',
+    json_object('id', NEW.id, 'threadId', NEW.thread_id, 'title', NEW.title, 'status', NEW.status, 'createdAt', NEW.created_at, 'updatedAt', NEW.updated_at),
+    (SELECT revision FROM sync_revisions WHERE collection = 'tasks' AND object_id = NEW.id),
+    strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  ON CONFLICT(collection, object_id) DO UPDATE SET op = excluded.op, payload_json = excluded.payload_json, updated_at = excluded.updated_at, attempts = 0, last_error = NULL;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_sync_tasks_ad AFTER DELETE ON tasks
+WHEN (SELECT applying FROM sync_apply_guard WHERE id = 1) = 0
+BEGIN
+  INSERT INTO sync_outbox (collection, object_id, op, payload_json, base_revision, updated_at, created_at)
+  VALUES ('tasks', OLD.id, 'delete', NULL,
+    (SELECT revision FROM sync_revisions WHERE collection = 'tasks' AND object_id = OLD.id),
+    strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  ON CONFLICT(collection, object_id) DO UPDATE SET op = 'delete', payload_json = NULL, updated_at = excluded.updated_at, attempts = 0, last_error = NULL;
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_sync_knowledge_ai AFTER INSERT ON knowledge_notes
+WHEN (SELECT applying FROM sync_apply_guard WHERE id = 1) = 0
+BEGIN
+  INSERT INTO sync_outbox (collection, object_id, op, payload_json, base_revision, updated_at, created_at)
+  VALUES ('knowledge_notes', NEW.id, 'upsert',
+    json_object('id', NEW.id, 'title', NEW.title, 'content', NEW.content, 'tags', NEW.tags, 'createdAt', NEW.created_at, 'updatedAt', NEW.updated_at),
+    (SELECT revision FROM sync_revisions WHERE collection = 'knowledge_notes' AND object_id = NEW.id),
+    strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  ON CONFLICT(collection, object_id) DO UPDATE SET op = excluded.op, payload_json = excluded.payload_json, updated_at = excluded.updated_at, attempts = 0, last_error = NULL;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_sync_knowledge_au AFTER UPDATE ON knowledge_notes
+WHEN (SELECT applying FROM sync_apply_guard WHERE id = 1) = 0
+BEGIN
+  INSERT INTO sync_outbox (collection, object_id, op, payload_json, base_revision, updated_at, created_at)
+  VALUES ('knowledge_notes', NEW.id, 'upsert',
+    json_object('id', NEW.id, 'title', NEW.title, 'content', NEW.content, 'tags', NEW.tags, 'createdAt', NEW.created_at, 'updatedAt', NEW.updated_at),
+    (SELECT revision FROM sync_revisions WHERE collection = 'knowledge_notes' AND object_id = NEW.id),
+    strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  ON CONFLICT(collection, object_id) DO UPDATE SET op = excluded.op, payload_json = excluded.payload_json, updated_at = excluded.updated_at, attempts = 0, last_error = NULL;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_sync_knowledge_ad AFTER DELETE ON knowledge_notes
+WHEN (SELECT applying FROM sync_apply_guard WHERE id = 1) = 0
+BEGIN
+  INSERT INTO sync_outbox (collection, object_id, op, payload_json, base_revision, updated_at, created_at)
+  VALUES ('knowledge_notes', OLD.id, 'delete', NULL,
+    (SELECT revision FROM sync_revisions WHERE collection = 'knowledge_notes' AND object_id = OLD.id),
+    strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  ON CONFLICT(collection, object_id) DO UPDATE SET op = 'delete', payload_json = NULL, updated_at = excluded.updated_at, attempts = 0, last_error = NULL;
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_sync_automations_ai AFTER INSERT ON automations
+WHEN (SELECT applying FROM sync_apply_guard WHERE id = 1) = 0
+BEGIN
+  INSERT INTO sync_outbox (collection, object_id, op, payload_json, base_revision, updated_at, created_at)
+  VALUES ('automations', NEW.id, 'upsert',
+    json_object('id', NEW.id, 'name', NEW.name, 'prompt', NEW.prompt, 'intervalMinutes', NEW.interval_minutes, 'enabled', CASE WHEN NEW.enabled != 0 THEN json('true') ELSE json('false') END, 'lastRunAt', NEW.last_run_at, 'createdAt', NEW.created_at, 'updatedAt', NEW.updated_at),
+    (SELECT revision FROM sync_revisions WHERE collection = 'automations' AND object_id = NEW.id),
+    strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  ON CONFLICT(collection, object_id) DO UPDATE SET op = excluded.op, payload_json = excluded.payload_json, updated_at = excluded.updated_at, attempts = 0, last_error = NULL;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_sync_automations_au AFTER UPDATE ON automations
+WHEN (SELECT applying FROM sync_apply_guard WHERE id = 1) = 0
+BEGIN
+  INSERT INTO sync_outbox (collection, object_id, op, payload_json, base_revision, updated_at, created_at)
+  VALUES ('automations', NEW.id, 'upsert',
+    json_object('id', NEW.id, 'name', NEW.name, 'prompt', NEW.prompt, 'intervalMinutes', NEW.interval_minutes, 'enabled', CASE WHEN NEW.enabled != 0 THEN json('true') ELSE json('false') END, 'lastRunAt', NEW.last_run_at, 'createdAt', NEW.created_at, 'updatedAt', NEW.updated_at),
+    (SELECT revision FROM sync_revisions WHERE collection = 'automations' AND object_id = NEW.id),
+    strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  ON CONFLICT(collection, object_id) DO UPDATE SET op = excluded.op, payload_json = excluded.payload_json, updated_at = excluded.updated_at, attempts = 0, last_error = NULL;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_sync_automations_ad AFTER DELETE ON automations
+WHEN (SELECT applying FROM sync_apply_guard WHERE id = 1) = 0
+BEGIN
+  INSERT INTO sync_outbox (collection, object_id, op, payload_json, base_revision, updated_at, created_at)
+  VALUES ('automations', OLD.id, 'delete', NULL,
+    (SELECT revision FROM sync_revisions WHERE collection = 'automations' AND object_id = OLD.id),
     strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
   ON CONFLICT(collection, object_id) DO UPDATE SET op = 'delete', payload_json = NULL, updated_at = excluded.updated_at, attempts = 0, last_error = NULL;
 END;

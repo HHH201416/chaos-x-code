@@ -34,7 +34,7 @@ const jwt = require('jsonwebtoken');
 const { db } = require('./db');
 
 const SERVICE_NAME = 'chaos-x-server';
-const SERVICE_VERSION = '0.1.8';
+const SERVICE_VERSION = '0.1.9';
 const PORT = Number.parseInt(process.env.PORT || '3100', 10);
 const ACCESS_TTL_SECONDS = Math.min(Math.max(Number.parseInt(process.env.ACCESS_TOKEN_TTL_SECONDS || '900', 10) || 900, 300), 1800);
 const REFRESH_TTL_DAYS = Number.parseInt(process.env.REFRESH_TOKEN_TTL_DAYS || '30', 10) || 30;
@@ -47,7 +47,12 @@ const COLLECTIONS = new Set([
   'projects',
   'threads',
   'messages',
+  'tool_calls',
   'todos',
+  'plans',
+  'tasks',
+  'knowledge_notes',
+  'automations',
   'settings',
   'provider_metadata',
   'checkpoints',

@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
-const VERSION = "0.1.8";
+const VERSION = "0.1.9";
 const GITHUB_OWNER_DEFAULT = "HHH201416";
 // 华为云安装包镜像（与云同步同一台服务器 /releases）。写入 latest.json 的
 // mirrors 字段，客户端更新器优先从镜像下载，失败/超时自动切换 GitHub 主线路。
@@ -196,8 +196,10 @@ async function main() {
   const updaterNotes = [
     `Chaos X Code v${VERSION}`,
     "",
-    "· 修复已知问题，优化使用体验。",
-    "· 例行维护更新，建议升级到最新版本。",
+    "· 登录即自动全量恢复：删除 .chaos 或换新设备后登录同一账号，无需点击同步，自动拉回全部对话与应用数据并打开最近的工作区与会话。",
+    "· 12 类应用数据全量云同步：新增工具调用 / 计划 / 任务 / 知识笔记 / 自动化，全部设置与 lastWorkspaceId 一并同步（API Key / vault / .env / 私钥 / 代码文件仍不上云）。",
+    "· 账号与数据云端持久保存：退出登录、卸载重装或删除 .chaos 均不丢失云端账号与数据，仅「删除云端账号」才会清除。",
+    "· 已登录每 10 秒后台自动拉取其他设备修改并自动刷新界面，无需手动点同步。",
   ].join("\n");
   const mirrorArg = argValue("--mirror-base", "");
   const mirrors = mirrorArg

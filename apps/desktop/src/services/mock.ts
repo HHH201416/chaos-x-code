@@ -1004,7 +1004,7 @@ export const mockApi = {
     return {
       ok: true,
       baseUrl: "http://113.44.38.81:3100",
-      version: "0.1.8",
+      version: "0.1.9",
       latencyMs: 8,
       message: "预览模式：未连接真实服务器；桌面端会请求 http://113.44.38.81:3100/api/health",
     };
@@ -1126,8 +1126,13 @@ export const mockApi = {
       projects: state.workspace ? 1 : 0,
       threads: state.threads.length,
       messages: Object.values(state.messages).reduce((n, l) => n + l.length, 0),
+      tool_calls: Object.keys(state.toolRecords).length,
       todos: state.todos.length,
-      settings: 5,
+      plans: 0,
+      tasks: state.tasks.length,
+      knowledge_notes: state.notes.length,
+      automations: state.automations.length,
+      settings: 10,
       provider_metadata: state.providers.length,
       checkpoints: state.checkpoints.length,
     };
@@ -1147,7 +1152,7 @@ export const mockApi = {
       pendingOutbox: 0,
       syncedCounts,
     };
-    return { ok: conflicts.length === 0, message, state: { ...state.sync, conflicts: [...conflicts] } };
+    return { ok: conflicts.length === 0, message, state: { ...state.sync, conflicts: [...conflicts] }, pulled: 0, pushed: 0 };
   },
   async cloudResolve(items: { collection: string; objectId: string; choice: CloudResolveChoice }[]): Promise<SyncResult> {
     if (!state.account?.loggedIn) throw new Error("请先登录云同步账号");
@@ -1158,7 +1163,7 @@ export const mockApi = {
     const message =
       conflicts.length > 0 ? `已解决 ${items.length} 个冲突，仍有 ${conflicts.length} 个冲突待处理` : `已解决 ${items.length} 个冲突，云端与本地已一致（预览模式）`;
     state.sync = { ...state.sync, status, conflicts, lastResult: message, lastSyncAt: now() };
-    return { ok: conflicts.length === 0, message, state: { ...state.sync, conflicts: [...conflicts] } };
+    return { ok: conflicts.length === 0, message, state: { ...state.sync, conflicts: [...conflicts] }, pulled: 0, pushed: items.length };
   },
   async cloudDeleteAccount(password: string): Promise<CloudAccount> {
     if (!state.account?.loggedIn) throw new Error("请先登录云同步账号");
@@ -1191,17 +1196,17 @@ export const mockApi = {
     return 0;
   },
   async appInfo(): Promise<{ version: string; platform: string; chaosRoot: string }> {
-    return { version: "0.1.8", platform: "windows-x64", chaosRoot: "C:\\Users\\Andy\\.chaos" };
+    return { version: "0.1.9", platform: "windows-x64", chaosRoot: "C:\\Users\\Andy\\.chaos" };
   },
   async updateCheck(): Promise<UpdateInfo> {
     return {
-      currentVersion: "0.1.8",
-      latestVersion: "0.1.8",
+      currentVersion: "0.1.9",
+      latestVersion: "0.1.9",
       hasUpdate: false,
-      releaseName: "Chaos X Code v0.1.8",
-      releaseTag: "v0.1.8",
+      releaseName: "Chaos X Code v0.1.9",
+      releaseTag: "v0.1.9",
       releaseNotes: "（预览模式）应用内一键更新：检查 latest.json → 后台下载 → 校验签名与 SHA-256 → 静默安装 → 自动重启。",
-      releaseUrl: "https://github.com/HHH201416/chaos-x-code/releases/tag/v0.1.8",
+      releaseUrl: "https://github.com/HHH201416/chaos-x-code/releases/tag/v0.1.9",
       publishedAt: new Date().toISOString(),
       assets: [],
       checkedAt: new Date().toISOString(),
@@ -1209,7 +1214,7 @@ export const mockApi = {
     };
   },
   async updateDownload(): Promise<UpdateDownloadResult> {
-    return { version: "0.1.8", size: 0, verified: true };
+    return { version: "0.1.9", size: 0, verified: true };
   },
   async updateRelaunch(): Promise<void> {
     /* preview mode: no-op */
