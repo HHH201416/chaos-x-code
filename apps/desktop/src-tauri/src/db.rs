@@ -585,6 +585,8 @@ fn seed(conn: &Connection) -> Result<(), String> {
         ("networkHealthCheck", d.network_health_check.to_string()),
         ("fullAccess", d.full_access.to_string()),
         ("selfModifyAutoApply", d.self_modify_auto_apply.to_string()),
+        ("kernelPrivacy", d.kernel_privacy.to_string()),
+        ("kernelAntiTamper", d.kernel_anti_tamper.to_string()),
     ];
     for (k, v) in seeds {
         conn.execute(
@@ -633,6 +635,8 @@ pub fn get_settings(conn: &Connection) -> AppSettings {
         network_health_check: b("networkHealthCheck", d.network_health_check),
         full_access: b("fullAccess", d.full_access),
         self_modify_auto_apply: b("selfModifyAutoApply", d.self_modify_auto_apply),
+        kernel_privacy: b("kernelPrivacy", d.kernel_privacy),
+        kernel_anti_tamper: b("kernelAntiTamper", d.kernel_anti_tamper),
     }
 }
 
@@ -648,6 +652,8 @@ pub fn save_settings(conn: &Connection, s: &AppSettings) -> Result<(), String> {
     set_setting(conn, "networkHealthCheck", if s.network_health_check { "true" } else { "false" })?;
     set_setting(conn, "fullAccess", if s.full_access { "true" } else { "false" })?;
     set_setting(conn, "selfModifyAutoApply", if s.self_modify_auto_apply { "true" } else { "false" })?;
+    set_setting(conn, "kernelPrivacy", if s.kernel_privacy { "true" } else { "false" })?;
+    set_setting(conn, "kernelAntiTamper", if s.kernel_anti_tamper { "true" } else { "false" })?;
     Ok(())
 }
 

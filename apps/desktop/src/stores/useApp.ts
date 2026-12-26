@@ -297,6 +297,8 @@ export const useApp = create<AppState>((set, get) => {
     networkHealthCheck: true,
     fullAccess: false,
     selfModifyAutoApply: false,
+    kernelPrivacy: false,
+    kernelAntiTamper: false,
   };
 
   const upsertApproval = (approval: Approval) => {
@@ -911,7 +913,7 @@ export const useApp = create<AppState>((set, get) => {
   return {
     ready: false,
     previewMode: !api.isDesktop,
-    appVersion: "0.1.9",
+    appVersion: "0.1.10",
     chaosPaths: null,
 
     providers: [],
@@ -1040,7 +1042,7 @@ export const useApp = create<AppState>((set, get) => {
           }
         }
         const model = prov ? (prov.models.some((m) => m.id === settings.defaultModel) ? settings.defaultModel : prov.defaultModel || prov.models[0]?.id || "") : "";
-        const info = await api.appInfo().catch(() => ({ version: "0.1.9", platform: "windows-x64", chaosRoot: paths.root }));
+        const info = await api.appInfo().catch(() => ({ version: "0.1.10", platform: "windows-x64", chaosRoot: paths.root }));
 
         set({
           chaosPaths: paths,
@@ -1059,7 +1061,7 @@ export const useApp = create<AppState>((set, get) => {
           automations,
           account,
           syncState,
-          appVersion: info.version || "0.1.9",
+          appVersion: info.version || "0.1.10",
           ready: true,
         });
 
@@ -1166,6 +1168,13 @@ export const useApp = create<AppState>((set, get) => {
         await api.settingsSet(next);
       } catch (e) {
         get().toast("error", "保存设置失败", errMsg(e));
+        // 后端已回滚（例如无法锁定 .chaos 根目录），以真实持久化状态为准。
+        try {
+          const actual = await api.settingsGet();
+          set({ settings: actual });
+        } catch {
+          /* ignore */
+        }
       }
       if (patch.workbuddyConsent !== undefined || patch.approvalMode !== undefined) {
         await get().refreshProviders().catch(() => {});

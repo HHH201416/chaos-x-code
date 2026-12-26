@@ -1455,6 +1455,30 @@ pub fn kernel_verify_inner() -> KernelStatus {
             }),
         }
     }
+    // v0.1.10 内核防篡改保护：开启后 .chaos 根目录锁定必须完整有效，否则视为被篡改。
+    let anti_tamper = {
+        let paths = crate::chaos_init::compute_paths();
+        rusqlite::Connection::open(&paths.database_file)
+            .ok()
+            .and_then(|c| {
+                c.query_row("SELECT value FROM settings WHERE key = 'kernelAntiTamper'", [], |r| r.get::<_, String>(0))
+                    .ok()
+            })
+            .map(|v| v == "true")
+            .unwrap_or(false)
+    };
+    if anti_tamper {
+        let chaos = crate::chaos_init::compute_paths();
+        let chaos_root = std::path::PathBuf::from(&chaos.root);
+        if let Err(e) = crate::security::tamper::lock_intact(&chaos_root) {
+            tampered.push(KernelTamper {
+                path: "%USERPROFILE%\\.chaos".into(),
+                expected: "locked".into(),
+                actual: "unlocked".into(),
+                reason: format!("内核防篡改保护已开启，但 .chaos 根目录锁定失效：{}", e),
+            });
+        }
+    }
     let ok = tampered.is_empty();
     let detail = if ok {
         format!("已校验 {} 个不可变内核文件，SHA-256 全部一致。", checked)
@@ -1470,6 +1494,13 @@ pub fn kernel_verify_inner() -> KernelStatus {
         checked_at,
         detail,
     }
+}
+
+/// v0.1.10：返回当前 `kernel.lock.json` 清单文件的 SHA-256（供防篡改锁定标记绑定内核锁版本）。
+pub fn current_kernel_manifest_sha256() -> Option<String> {
+    let (_root, lock) = find_kernel_root();
+    let lock = lock?;
+    fs::read(&lock).ok().map(|b| sha256_hex(&b))
 }
 
 #[tauri::command]

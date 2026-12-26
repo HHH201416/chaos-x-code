@@ -10,7 +10,7 @@ pub mod security;
 pub mod state;
 pub mod util;
 
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 use crate::state::AppState;
 
@@ -30,6 +30,46 @@ pub fn run() {
             }
             // v0.1.6：后台自动云同步（5 秒防抖 + 离线队列 + 指数退避）。
             commands::cloud::spawn_auto_sync(app.handle().clone());
+            // v0.1.10：内核级隐私保护 / 内核防篡改保护（.chaos 根目录锁定）+ 3 秒看门狗。
+            {
+                let st = app.state::<AppState>();
+                let s0 = {
+                    let conn = crate::state::lock(&st.conn);
+                    crate::db::get_settings(&conn)
+                };
+                crate::security::privacy::set_enabled(s0.kernel_privacy);
+                if s0.kernel_anti_tamper {
+                    let root = std::path::PathBuf::from(&st.paths.root);
+                    let _ = crate::security::tamper::apply_lock(&root);
+                }
+            }
+            let watch = app.handle().clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(std::time::Duration::from_secs(3));
+                let st = watch.state::<AppState>();
+                let _g = crate::security::tamper::guard();
+                let (enabled, privacy) = {
+                    let conn = crate::state::lock(&st.conn);
+                    let s = crate::db::get_settings(&conn);
+                    (s.kernel_anti_tamper, s.kernel_privacy)
+                };
+                crate::security::privacy::set_enabled(privacy);
+                if !enabled {
+                    continue;
+                }
+                let root = std::path::PathBuf::from(&st.paths.root);
+                if let Err(reason) = crate::security::tamper::lock_intact(&root) {
+                    let restored = crate::security::tamper::apply_lock(&root);
+                    let _ = watch.emit(
+                        "kernel://protection",
+                        serde_json::json!({
+                            "restored": restored.is_ok(),
+                            "reason": reason,
+                            "detail": restored.err().unwrap_or_default(),
+                        }),
+                    );
+                }
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -122,6 +162,7 @@ pub fn run() {
             commands::mods::mod_history,
             commands::mods::mod_rollback,
             commands::mods::kernel_verify,
+            commands::settings::kernel_protection_status,
             // 真实云同步（v0.1.6：华为云 chaos-x-server @ 113.44.38.81:3100）
             commands::cloud::cloud_health,
             commands::cloud::account_get,

@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
-const VERSION = "0.1.9";
+const VERSION = "0.1.10";
 const GITHUB_OWNER_DEFAULT = "HHH201416";
 // 华为云安装包镜像（与云同步同一台服务器 /releases）。写入 latest.json 的
 // mirrors 字段，客户端更新器优先从镜像下载，失败/超时自动切换 GitHub 主线路。
@@ -196,10 +196,10 @@ async function main() {
   const updaterNotes = [
     `Chaos X Code v${VERSION}`,
     "",
-    "· 登录即自动全量恢复：删除 .chaos 或换新设备后登录同一账号，无需点击同步，自动拉回全部对话与应用数据并打开最近的工作区与会话。",
-    "· 12 类应用数据全量云同步：新增工具调用 / 计划 / 任务 / 知识笔记 / 自动化，全部设置与 lastWorkspaceId 一并同步（API Key / vault / .env / 私钥 / 代码文件仍不上云）。",
-    "· 账号与数据云端持久保存：退出登录、卸载重装或删除 .chaos 均不丢失云端账号与数据，仅「删除云端账号」才会清除。",
-    "· 已登录每 10 秒后台自动拉取其他设备修改并自动刷新界面，无需手动点同步。",
+    "· 新增「内核级隐私保护」设置：开启后发往模型服务商的对话与工具内容、日志与审计统一强化脱敏（API Key / 私钥 / 令牌 / 密码字段 / 邮箱 / 手机号 / 身份证 / 银行卡 / 本地用户名路径）。",
+    "· 新增「内核防篡改保护」设置：开启后锁定 %USERPROFILE%\\.chaos 根目录（断开权限继承、仅保留当前用户与系统、目录只读、写入受保护锁定标记），启动与运行期间每 3 秒持续校验。",
+    "· 防篡改锁定失效会自动重新上锁并触发内核完整性校验拦截；关闭开关即恢复权限继承与可写状态。",
+    "· 两项保护默认关闭，可随时在「设置 → 模式与安全」中切换并查看实时锁定状态。",
   ].join("\n");
   const mirrorArg = argValue("--mirror-base", "");
   const mirrors = mirrorArg

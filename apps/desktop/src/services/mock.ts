@@ -12,6 +12,7 @@ import type {
   Approval,
   Automation,
   KnowledgeNote,
+  KernelProtection,
   KernelStatus,
   ModCircuitState,
   ModHistoryEntry,
@@ -78,6 +79,8 @@ const state = {
     networkHealthCheck: true,
     fullAccess: false,
     selfModifyAutoApply: false,
+    kernelPrivacy: false,
+    kernelAntiTamper: false,
   } as AppSettings,
   plans: {} as Record<string, PlanStep[]>,
   mods: [] as ModInfo[],
@@ -899,14 +902,29 @@ export const mockApi = {
     return `已回滚最近一次 Mod 变更。`;
   },
   async kernelVerify(): Promise<KernelStatus> {
+    const locked = !!state.settings.kernelAntiTamper;
     return {
       ok: true,
       checked: 12,
       tampered: [],
       manifestPresent: true,
-      appRoot: "D:\\project\\chaos-x-code",
+      appRoot: "D:////project////chaos-x-code",
       checkedAt: now(),
-      detail: "已校验 12 个不可变内核文件，SHA-256 全部一致。（预览模式模拟）",
+      detail: locked
+        ? "已校验 12 个不可变内核文件，SHA-256 全部一致；.chaos 根目录锁定有效。（预览模式模拟）"
+        : "已校验 12 个不可变内核文件，SHA-256 全部一致。（预览模式模拟）",
+    };
+  },
+  async kernelProtectionStatus(): Promise<KernelProtection> {
+    const on = !!state.settings.kernelAntiTamper;
+    return {
+      privacy: !!state.settings.kernelPrivacy,
+      antiTamper: on,
+      locked: on,
+      root: "C:////Users////Andy////.chaos",
+      detail: on
+        ? "已锁定 .chaos 根目录：权限继承已断开，仅当前用户 / SYSTEM / Administrators 可完全控制，目录只读，启动与运行期间每 3 秒持续校验。（预览模式模拟）"
+        : "未锁定：内核防篡改保护未开启；开启后将移除继承权限、仅保留当前用户 / SYSTEM / 管理员，并将根目录设为只读。（预览模式模拟）",
     };
   },
   async todoList(): Promise<Todo[]> {
@@ -1004,7 +1022,7 @@ export const mockApi = {
     return {
       ok: true,
       baseUrl: "http://113.44.38.81:3100",
-      version: "0.1.9",
+      version: "0.1.10",
       latencyMs: 8,
       message: "预览模式：未连接真实服务器；桌面端会请求 http://113.44.38.81:3100/api/health",
     };
@@ -1196,17 +1214,17 @@ export const mockApi = {
     return 0;
   },
   async appInfo(): Promise<{ version: string; platform: string; chaosRoot: string }> {
-    return { version: "0.1.9", platform: "windows-x64", chaosRoot: "C:\\Users\\Andy\\.chaos" };
+    return { version: "0.1.10", platform: "windows-x64", chaosRoot: "C:\\Users\\Andy\\.chaos" };
   },
   async updateCheck(): Promise<UpdateInfo> {
     return {
-      currentVersion: "0.1.9",
-      latestVersion: "0.1.9",
+      currentVersion: "0.1.10",
+      latestVersion: "0.1.10",
       hasUpdate: false,
-      releaseName: "Chaos X Code v0.1.9",
-      releaseTag: "v0.1.9",
+      releaseName: "Chaos X Code v0.1.10",
+      releaseTag: "v0.1.10",
       releaseNotes: "（预览模式）应用内一键更新：检查 latest.json → 后台下载 → 校验签名与 SHA-256 → 静默安装 → 自动重启。",
-      releaseUrl: "https://github.com/HHH201416/chaos-x-code/releases/tag/v0.1.9",
+      releaseUrl: "https://github.com/HHH201416/chaos-x-code/releases/tag/v0.1.10",
       publishedAt: new Date().toISOString(),
       assets: [],
       checkedAt: new Date().toISOString(),
@@ -1214,7 +1232,7 @@ export const mockApi = {
     };
   },
   async updateDownload(): Promise<UpdateDownloadResult> {
-    return { version: "0.1.9", size: 0, verified: true };
+    return { version: "0.1.10", size: 0, verified: true };
   },
   async updateRelaunch(): Promise<void> {
     /* preview mode: no-op */

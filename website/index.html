@@ -9,10 +9,10 @@
   <link rel="icon" href="favicon.ico" sizes="any" />
   <link rel="icon" type="image/png" href="assets/logo.png" />
   <link rel="apple-touch-icon" href="assets/icon-1024.png" />
-  <meta property="og:title" content="Chaos X Code v0.1.9" />
+  <meta property="og:title" content="Chaos X Code v0.1.10" />
   <meta property="og:description" content="Windows 桌面 AI 编程工作台与本地编码 Agent：Diff 审批、终端审批、检查点回滚、Rust 后端密钥托管。" />
   <meta property="og:image" content="assets/icon-1024.png" />
-  <link rel="stylesheet" href="styles.css?v=0.1.9" />
+  <link rel="stylesheet" href="styles.css?v=0.1.10" />
 </head>
 <body>
 
@@ -21,7 +21,7 @@
     <a class="brand" href="#top">
       <img src="assets/logo.svg" alt="Chaos X Code logo" />
       <span>Chaos X Code</span>
-      <span class="ver" data-release="version">v0.1.9</span>
+      <span class="ver" data-release="version">v0.1.10</span>
     </a>
     <nav class="nav-links" aria-label="主导航">
       <a href="#features">能力</a>
@@ -39,7 +39,7 @@
     <!-- Hero -->
     <section class="hero" aria-labelledby="hero-title">
       <div>
-        <span class="eyebrow"><span class="dot"></span> v0.1.9 全量云端同步与登录自动恢复 · Windows x64 · 本地优先</span>
+        <span class="eyebrow"><span class="dot"></span> v0.1.10 内核级隐私保护与内核防篡改保护 · Windows x64 · 本地优先</span>
         <h1 id="hero-title">把 AI 编程装进<br />你的 Windows 桌面</h1>
         <p class="lede">
           Chaos X Code 是一个<strong>桌面 AI 编程工作台 + 本地编码 Agent</strong>：选择工作区、下达指令，模型通过工具读取代码、提出修改；
@@ -72,7 +72,7 @@
         <div class="window-bar">
           <img src="assets/logo.svg" alt="" />
           <span class="title">Chaos X Code</span>
-          <span class="tag">v0.1.9 · 全量云端同步与自动恢复</span>
+          <span class="tag">v0.1.10 · 内核级隐私与防篡改保护</span>
         </div>
         <div class="window-body">
           <div class="mock-col">
@@ -187,13 +187,13 @@
     <section id="download">
       <div class="section-head">
         <div class="kicker">Download</div>
-        <h2>下载 Chaos X Code <span class="mono" data-release="version" style="color:var(--accent-bright)">v0.1.9</span></h2>
+        <h2>下载 Chaos X Code <span class="mono" data-release="version" style="color:var(--accent-bright)">v0.1.10</span></h2>
         <p>Windows x64（Windows 10 1809+ / Windows 11）。安装包与绿色版二选一；开发者也可以通过 npm 一行命令获取。</p>
       </div>
       <div class="dl-grid">
         <div class="dl-card featured">
           <span class="badge">推荐 · 中文深色安装向导</span>
-          <h3>安装包 <span class="mono" style="font-size:12.5px;color:var(--text-sub)" data-release="setupName">ChaosXCode_Setup_v0.1.9.exe</span></h3>
+          <h3>安装包 <span class="mono" style="font-size:12.5px;color:var(--text-sub)" data-release="setupName">ChaosXCode_Setup_v0.1.10.exe</span></h3>
           <p class="sub">向导式安装，可选“完成后启动 Chaos X Code”与“打开 .chaos 配置目录”；支持静默安装 <code>/S</code>；卸载时可选保留 <code>.chaos</code> 数据。</p>
           <div class="size" data-release="setupSize">—</div>
           <a class="btn btn-primary" href="#" data-dl="setup">
@@ -343,6 +343,19 @@ chaos-x-code</pre>
         <h2>更新日志</h2>
       </div>
       <div>
+        <div class="log-item">
+          <div class="v">v0.1.10<small>内核级隐私与防篡改保护</small></div>
+          <div>
+            <h4>内核级隐私保护 · 内核防篡改保护（锁定 .chaos 根目录） · 启动与运行时持续校验</h4>
+            <ul>
+              <li><b>内核级隐私保护（设置 → 模式与安全）</b>：开启后内核在消息离开本机前统一强化脱敏：发往模型服务商的对话 / 工具调用参数 / 工具返回内容，以及日志、审计与错误信息中的 PEM 私钥块、<code>sk-</code> / <code>ghp_</code> / <code>github_pat_</code> / <code>AKIA</code> / <code>AIza</code> / <code>xoxb-</code> 令牌、Bearer 令牌、password / secret / token / api_key 键值对、邮箱、手机号、身份证号、银行卡号与本地用户名路径全部替换为掩码；本地数据库原文、vault 与云端同步数据保持原样。</li>
+              <li><b>内核防篡改保护（锁定 .chaos 根目录）</b>：开启后立即锁定 <code>%USERPROFILE%\.chaos</code> —— <code>icacls</code> 断开权限继承，仅保留当前用户 / SYSTEM / Administrators 完全控制并移除 Everyone / Users / Authenticated Users 的权限，根目录设为只读，并写入受保护的锁定标记 <code>.kernel-locked.json</code>（Hidden + ReadOnly，绑定 <code>kernel.lock.json</code> 的 SHA-256）。关闭开关时自动恢复权限继承、可写状态并删除标记。</li>
+              <li><b>启动与运行期间持续校验</b>：后台看门狗每 3 秒检查锁定标记、只读属性、权限继承与内核锁摘要，锁定被解除或篡改时自动重新上锁并通知前端重新校验；<code>kernel_verify</code> 在防篡改开启时校验目录锁定，锁定失效将进入「内核完整性校验失败，已拒绝启动」拦截页。锁定失败时设置保存自动回滚并提示原因。</li>
+              <li><b>设置页实时状态</b>：显示两个开关、已开启 / 已锁定 .chaos 徽标、锁定根目录路径与详细校验结果；设置项 <code>kernelPrivacy</code> / <code>kernelAntiTamper</code> 持久化在 SQLite <code>settings</code> 并随云同步一并同步（新设备登录或重启后自动生效）。</li>
+              <li><b>发布配置</b>：更新清单 <code>latest.json</code>、安装包、绿色版 zip、官网与 CLI 发布配置同步升级至 v0.1.10；服务端已升级至 0.1.10 并同步上传安装包镜像。</li>
+            </ul>
+          </div>
+        </div>
         <div class="log-item">
           <div class="v">v0.1.9<small>全量云端同步与自动恢复</small></div>
           <div>
@@ -509,6 +522,6 @@ chaos-x-code</pre>
 </footer>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<script src="download.js?v=0.1.9"></script>
+<script src="download.js?v=0.1.10"></script>
 </body>
 </html>

@@ -10,7 +10,25 @@ use crate::state::{lock, AppState};
 #[tauri::command]
 pub fn settings_get(state: State<AppState>) -> Result<AppSettings, String> {
     let conn = lock(&state.conn);
-    Ok(db::get_settings(&conn))
+    let s = db::get_settings(&conn);
+    crate::security::privacy::set_enabled(s.kernel_privacy);
+    Ok(s)
+}
+
+/// v0.1.10：设置页展示内核级隐私保护 / 内核防篡改保护（.chaos 根目录锁定）状态。
+#[tauri::command]
+pub fn kernel_protection_status(state: State<AppState>) -> Result<KernelProtectionStatus, String> {
+    let _g = crate::security::tamper::guard();
+    let conn = lock(&state.conn);
+    let s = db::get_settings(&conn);
+    let info = crate::security::tamper::inspect(std::path::Path::new(&state.paths.root));
+    Ok(KernelProtectionStatus {
+        privacy: s.kernel_privacy,
+        anti_tamper: s.kernel_anti_tamper,
+        locked: info.locked,
+        root: info.root,
+        detail: info.detail,
+    })
 }
 
 #[tauri::command]
@@ -60,8 +78,32 @@ pub fn settings_set(state: State<AppState>, args: SettingsSetArgs) -> Result<App
     };
     s.default_model = s.default_model.trim().to_string();
     {
+        let _guard = crate::security::tamper::guard();
         let conn = lock(&state.conn);
+        let prev = db::get_settings(&conn);
+        let root = std::path::PathBuf::from(&state.paths.root);
         db::save_settings(&conn, &s)?;
+        // v0.1.10 内核防篡改保护：开启后锁定 .chaos 根目录，关闭后恢复权限继承与可写状态。
+        let lock_res = if s.kernel_anti_tamper || prev.kernel_anti_tamper {
+            if s.kernel_anti_tamper {
+                crate::security::tamper::apply_lock(&root)
+            } else {
+                crate::security::tamper::remove_lock(&root)
+            }
+        } else {
+            Ok(())
+        };
+        if let Err(e) = lock_res {
+            // 回滚，避免界面状态与真实锁定状态不一致。
+            let _ = db::save_settings(&conn, &prev);
+            crate::security::privacy::set_enabled(prev.kernel_privacy);
+            return Err(format!(
+                "{}：{}",
+                if s.kernel_anti_tamper { "开启内核防篡改保护失败" } else { "关闭内核防篡改保护失败" },
+                e
+            ));
+        }
+        crate::security::privacy::set_enabled(s.kernel_privacy);
         audit::audit(
             &conn,
             &state.paths,
@@ -69,7 +111,7 @@ pub fn settings_set(state: State<AppState>, args: SettingsSetArgs) -> Result<App
             "settings.update",
             None,
             Some(&format!(
-                "mode={}/{} default={}/{} whitelist={} workbuddyConsent={} networkHealthCheck={} fullAccess={} selfModifyAutoApply={}",
+                "mode={}/{} default={}/{} whitelist={} workbuddyConsent={} networkHealthCheck={} fullAccess={} selfModifyAutoApply={} kernelPrivacy={} kernelAntiTamper={}",
                 s.chat_mode,
                 s.approval_mode,
                 s.default_provider,
@@ -78,10 +120,28 @@ pub fn settings_set(state: State<AppState>, args: SettingsSetArgs) -> Result<App
                 s.workbuddy_consent,
                 s.network_health_check,
                 s.full_access,
-                s.self_modify_auto_apply
+                s.self_modify_auto_apply,
+                s.kernel_privacy,
+                s.kernel_anti_tamper
             )),
             "ok",
         );
+        if s.kernel_anti_tamper != prev.kernel_anti_tamper || s.kernel_privacy != prev.kernel_privacy {
+            audit::audit(
+                &conn,
+                &state.paths,
+                "user",
+                "kernel.protection",
+                Some(&state.paths.root),
+                Some(&format!(
+                    "kernelPrivacy={} kernelAntiTamper={} locked={}",
+                    s.kernel_privacy,
+                    s.kernel_anti_tamper,
+                    crate::security::tamper::lock_intact(&root).is_ok()
+                )),
+                "ok",
+            );
+        }
         Ok(db::get_settings(&conn))
     }
 }

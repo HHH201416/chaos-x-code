@@ -401,6 +401,23 @@ pub struct AppSettings {
     /// Mod 自修改在用户确认后自动应用（默认仍需确认）；内核保护永远不可关闭。
     #[serde(default)]
     pub self_modify_auto_apply: bool,
+    /// v0.1.10 内核级隐私保护：发往模型服务商的内容与日志在内核出口强化脱敏。
+    #[serde(default)]
+    pub kernel_privacy: bool,
+    /// v0.1.10 内核防篡改保护：开启后锁定 `%USERPROFILE%\.chaos` 根目录并持续校验。
+    #[serde(default)]
+    pub kernel_anti_tamper: bool,
+}
+
+/// v0.1.10 设置页展示的内核保护状态。
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct KernelProtectionStatus {
+    pub privacy: bool,
+    pub anti_tamper: bool,
+    pub locked: bool,
+    pub root: String,
+    pub detail: String,
 }
 
 pub fn default_chat_mode() -> String {
@@ -429,6 +446,8 @@ impl Default for AppSettings {
             network_health_check: true,
             full_access: false,
             self_modify_auto_apply: false,
+            kernel_privacy: false,
+            kernel_anti_tamper: false,
         }
     }
 }

@@ -163,7 +163,13 @@ pub async fn provider_chat_stream(
     let app2 = app.clone();
     let req_id = request_id.clone();
     let chunk_req_id = request_id.clone();
-    let args_messages = args.messages;
+    // v0.1.10 内核级隐私保护：开启后在消息离开内核前做强化脱敏（本地原文与云端同步不受影响）。
+    let mut args_messages = args.messages;
+    if settings.kernel_privacy {
+        for m in args_messages.iter_mut() {
+            crate::security::privacy::redact_value(m);
+        }
+    }
     let args_tools = args.tools;
     let temperature = args.temperature;
 

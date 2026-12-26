@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { useApp } from "../stores/useApp";
 import { api, CLOUD_SERVER_URL } from "../services/api";
-import type { ProviderSummary } from "../services/types";
+import type { AppSettings, KernelProtection, ProviderSummary } from "../services/types";
 import { statusMeta } from "./ProviderSelector";
 import { ModsPanel } from "./ModsPanel";
 import { cloudStatusMeta, formatTime } from "../services/format";
@@ -284,10 +284,49 @@ export function SettingsPanel() {
   const syncBusy = useApp((s) => s.syncBusy);
   const [whitelist, setWhitelist] = useState(settings.commandWhitelist.join("\n"));
   const [showAudits, setShowAudits] = useState(false);
+  const [protection, setProtection] = useState<KernelProtection | null>(null);
+  const [protBusy, setProtBusy] = useState(false);
 
   useEffect(() => {
     setWhitelist(settings.commandWhitelist.join("\n"));
   }, [settings.commandWhitelist]);
+
+  // v0.1.10：内核级隐私保护 / 内核防篡改保护（.chaos 根目录锁定）状态
+  useEffect(() => {
+    let alive = true;
+    void api
+      .kernelProtectionStatus()
+      .then((p) => {
+        if (alive) setProtection(p);
+      })
+      .catch(() => {
+        /* ignore */
+      });
+    return () => {
+      alive = false;
+    };
+  }, [settings.kernelAntiTamper, settings.kernelPrivacy]);
+
+  const toggleProtection = async (patch: Partial<AppSettings>) => {
+    setProtBusy(true);
+    try {
+      await updateSettings(patch);
+      let latest: KernelProtection | null = null;
+      try {
+        latest = await api.kernelProtectionStatus();
+        setProtection(latest);
+      } catch {
+        /* ignore */
+      }
+      if (patch.kernelAntiTamper === true && latest?.locked) {
+        toast("success", "内核防篡改保护已开启", "已锁定 .chaos 根目录（断开权限继承、目录只读、移除其他主体权限），并每 3 秒持续校验。");
+      } else if (patch.kernelAntiTamper === false && latest && !latest.antiTamper) {
+        toast("success", "内核防篡改保护已关闭", "已恢复 .chaos 根目录的权限继承与可写状态。");
+      }
+    } finally {
+      setProtBusy(false);
+    }
+  };
 
   const saveWhitelist = async () => {
     const list = whitelist
@@ -422,6 +461,45 @@ export function SettingsPanel() {
             </span>
           </span>
         </label>
+
+        <div className="my-2.5 h-px bg-[var(--border)]" />
+
+        {/* v0.1.10: 内核级隐私保护 + 内核防篡改保护（锁定 .chaos 根目录） */}
+        <div className="space-y-2.5">
+          <div className="flex items-start gap-2">
+            <ShieldCheck size={14} className={settings.kernelPrivacy ? "mt-0.5 flex-shrink-0 text-[#86efac]" : "mt-0.5 flex-shrink-0 text-[var(--text-faint)]"} />
+            <span className="min-w-0 flex-1">
+              <span className="flex items-center gap-1.5 text-[11.5px] font-medium text-[var(--text-main)]">
+                内核级隐私保护
+                {settings.kernelPrivacy && <span className="chip chip-success !h-[17px] !px-1.5 !text-[9.5px]">已开启</span>}
+              </span>
+              <span className="mt-0.5 block text-[10.5px] leading-relaxed text-[var(--text-faint)]">
+                开启后内核在消息离开本机前统一脱敏：发往模型服务商的对话与工具内容、日志与审计输出中的 API Key / 私钥 / Bearer 令牌 / 密码字段 / 邮箱 / 手机号 / 身份证号 / 银行卡号 / 本地用户名路径（<span className="mono">C://Users//&lt;name&gt;</span>）会被替换为掩码。
+                本地数据库原文、vault 与云端同步数据不经过该出口，不受影响。
+              </span>
+            </span>
+            <Switch checked={!!settings.kernelPrivacy} disabled={protBusy} onChange={(v) => void toggleProtection({ kernelPrivacy: v })} title="切换内核级隐私保护" />
+          </div>
+
+          <div className="flex items-start gap-2">
+            <ShieldCheck size={14} className={protection?.locked ? "mt-0.5 flex-shrink-0 text-[#86efac]" : "mt-0.5 flex-shrink-0 text-[var(--text-faint)]"} />
+            <span className="min-w-0 flex-1">
+              <span className="flex items-center gap-1.5 text-[11.5px] font-medium text-[var(--text-main)]">
+                内核防篡改保护
+                {protection?.locked && <span className="chip chip-success !h-[17px] !px-1.5 !text-[9.5px]">已锁定 .chaos</span>}
+              </span>
+              <span className="mt-0.5 block text-[10.5px] leading-relaxed text-[var(--text-faint)]">
+                开启后立即锁定 <span className="mono">%USERPROFILE%\.chaos</span> 根目录：断开权限继承并仅保留当前用户 / SYSTEM / Administrators 完全控制，移除 Everyone / Users 等其他主体权限，目录设为只读并写入受保护的锁定标记（绑定 <span className="mono">kernel.lock.json</span> 摘要）。
+                启动时与运行期间每 3 秒持续校验，锁定被解除、标记被改或权限继承被恢复都会触发内核完整性拦截或自动重新上锁。
+              </span>
+              <span className="mono mt-1 block break-all text-[10px] text-[var(--text-faint)]">
+                {protection ? protection.detail : "正在读取锁定状态…"}
+                {protection && <span>（{protection.root}）</span>}
+              </span>
+            </span>
+            <Switch checked={!!settings.kernelAntiTamper} disabled={protBusy} onChange={(v) => void toggleProtection({ kernelAntiTamper: v })} title="切换内核防篡改保护（锁定 .chaos 根目录）" />
+          </div>
+        </div>
 
         <div className="my-2.5 h-px bg-[var(--border)]" />
 

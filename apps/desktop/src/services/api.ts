@@ -24,6 +24,7 @@ import type {
   DirListing,
   FilePreview,
   GitStatus,
+  KernelProtection,
   KernelStatus,
   Message,
   ModHistoryResult,
@@ -372,6 +373,24 @@ export const api = {
   },
   kernelVerify(): Promise<KernelStatus> {
     return isDesktop ? call("kernel_verify") : mockApi.kernelVerify();
+  },
+  /** v0.1.10：内核级隐私保护与内核防篡改保护（.chaos 根目录锁定）状态。 */
+  kernelProtectionStatus(): Promise<KernelProtection> {
+    return isDesktop ? call("kernel_protection_status") : mockApi.kernelProtectionStatus();
+  },
+  /** 订阅防篡改看门狗事件（根目录锁定被破坏并自动恢复/失败时触发，前端据此重新校验内核）。 */
+  onKernelProtection(handler: (payload: { restored: boolean; reason?: string; detail?: string }) => void): () => void {
+    if (!isDesktop) return () => {};
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    void onEvent<{ restored: boolean; reason?: string; detail?: string }>("kernel://protection", (p) => handler(p)).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      if (unlisten) unlisten();
+    };
   },
   // ---------- v0.1.4: todos / knowledge / automations ----------
   todoList(): Promise<Todo[]> {

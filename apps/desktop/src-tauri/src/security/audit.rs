@@ -23,6 +23,10 @@ pub fn redact(input: &str) -> String {
             out = re.replace_all(&out, rep).to_string();
         }
     }
+    // v0.1.10 内核级隐私保护：开启后追加强化脱敏（邮箱、手机号、身份证、银行卡、本地用户名路径等）。
+    if crate::security::privacy::enabled() {
+        out = crate::security::privacy::redact_strong(&out);
+    }
     // Also mask any concrete secret values known to the process environment.
     for var in ["DEEPSEEK_API_KEY", "CODEX_API_KEY", "OPENAI_API_KEY", "DSH_API_KEY", "WORKBUDDY_API_KEY"] {
         if let Ok(val) = std::env::var(var) {

@@ -292,6 +292,19 @@ export interface AppSettings {
   fullAccess: boolean;
   /** v0.1.5: self-modification (write_mod) auto-apply without confirmation. */
   selfModifyAutoApply: boolean;
+  /** v0.1.10: kernel-level privacy protection — redact outbound model requests & logs. */
+  kernelPrivacy: boolean;
+  /** v0.1.10: kernel anti-tamper protection — locks %USERPROFILE%\.chaos root folder. */
+  kernelAntiTamper: boolean;
+}
+
+/** v0.1.10 kernel protection status shown in Settings. */
+export interface KernelProtection {
+  privacy: boolean;
+  antiTamper: boolean;
+  locked: boolean;
+  root: string;
+  detail: string;
 }
 
 export interface ProviderPatch {

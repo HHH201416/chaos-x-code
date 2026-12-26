@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { ShieldAlert } from "lucide-react";
 import { useApp } from "./stores/useApp";
 import { useMods } from "./stores/useMods";
+import { api } from "./services/api";
 import { TopBar } from "./components/TopBar";
 import { LeftSidebar } from "./components/LeftSidebar";
 import { ChatPanel } from "./components/ChatPanel";
@@ -111,7 +112,14 @@ export default function App() {
   useEffect(() => {
     void useMods.getState().verifyKernel();
     useMods.getState().startPolling();
-    return () => useMods.getState().stopPolling();
+    // v0.1.10: re-verify when the anti-tamper watchdog detects/re-locks the .chaos root.
+    const offProtection = api.onKernelProtection(() => {
+      void useMods.getState().verifyKernel();
+    });
+    return () => {
+      offProtection();
+      useMods.getState().stopPolling();
+    };
   }, []);
 
   // In-app automation scheduler: every 30s checks enabled automations whose interval elapsed.
