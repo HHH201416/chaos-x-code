@@ -146,8 +146,8 @@ export function TopBar() {
             <ModeIcon size={14} className="text-[var(--accent-bright)]" />
             <span>{mode.label}</span>
             {fullAccessActive && (
-              <span className="hidden items-center gap-1 rounded-full bg-[rgba(239,68,68,0.16)] px-1.5 py-[1px] text-[10px] font-semibold text-[#fca5a5] sm:inline-flex" title="完全权限已开启：写入与命令无需审批，直接执行">
-                完全权限
+              <span className="hidden items-center gap-1 rounded-full bg-[rgba(239,68,68,0.16)] px-1.5 py-[1px] text-[10px] font-semibold text-[#fca5a5] sm:inline-flex" title="完全权限已开启：写入与命令无需审批，且工作区沙箱已解除（.chaos 与内核文件仍受保护）">
+                完全权限 · 无沙箱
               </span>
             )}
             <span className={`h-[6px] w-[6px] rounded-full ${waiting ? "bg-[var(--warning)] dot-pulse" : running ? "bg-[var(--accent)] dot-pulse" : "bg-[var(--success)]"}`} />

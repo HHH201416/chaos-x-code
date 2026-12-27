@@ -913,7 +913,7 @@ export const useApp = create<AppState>((set, get) => {
   return {
     ready: false,
     previewMode: !api.isDesktop,
-    appVersion: "0.1.11",
+    appVersion: "0.1.12",
     chaosPaths: null,
 
     providers: [],
@@ -1042,7 +1042,7 @@ export const useApp = create<AppState>((set, get) => {
           }
         }
         const model = prov ? (prov.models.some((m) => m.id === settings.defaultModel) ? settings.defaultModel : prov.defaultModel || prov.models[0]?.id || "") : "";
-        const info = await api.appInfo().catch(() => ({ version: "0.1.11", platform: "windows-x64", chaosRoot: paths.root }));
+        const info = await api.appInfo().catch(() => ({ version: "0.1.12", platform: "windows-x64", chaosRoot: paths.root }));
 
         set({
           chaosPaths: paths,
@@ -1061,7 +1061,7 @@ export const useApp = create<AppState>((set, get) => {
           automations,
           account,
           syncState,
-          appVersion: info.version || "0.1.11",
+          appVersion: info.version || "0.1.12",
           ready: true,
         });
 
@@ -1163,6 +1163,8 @@ export const useApp = create<AppState>((set, get) => {
         next.fullAccess = !!next.fullAccess;
         next.approvalMode = next.fullAccess ? "full" : "approval";
       }
+      // v0.1.12：完全权限解除工作区沙箱（后端按同一规则计算并持久化）。
+      next.workspaceRestriction = !(next.fullAccess && (next.chatMode === "build" || next.chatMode === "goal"));
       set({ settings: next });
       try {
         await api.settingsSet(next);

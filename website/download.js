@@ -35,17 +35,17 @@
    *   minWindows: string
    * }} */
   const CHAOS_RELEASE = {
-    version: "0.1.11",
-    setupName: "ChaosXCode_Setup_v0.1.11.exe",
+    version: "0.1.12",
+    setupName: "ChaosXCode_Setup_v0.1.12.exe",
     zipName: "ChaosXCode-windows-x64.zip",
     // 文件大小（字节）。打包后回填；数字会自动格式化为 MB。
-    setupSize: 6875193,
-    zipSize: 7525955,
+    setupSize: 6878030,
+    zipSize: 7527552,
     // 文件 SHA-256（64 位十六进制）。打包后回填，供用户下载后核对。
-    setupSha256: "e510a983f3f3f1a5b51bf128cccd057c058f5d65440279ef97e57fe196f10980",
-    zipSha256: "54266403e7cc62decdb38be75fea6b95a2f21db9f98a1edaf55f2b035199c8e5",
+    setupSha256: "9161ec725236fc37e049cdec817dc61f654e31b095bdcce72a8dadd96b0c24a9",
+    zipSha256: "4eff0cbf3afd0fbf0ac2e8e648b0e2f62ab3ab8362151ac99ef047e715306c25",
     // 主下载地址（建议腾讯云 COS 公共读直链或 EdgeOne 静态资源域名）。
-    setupUrl: "http://113.44.38.81:3100/releases/ChaosXCode_Setup_v0.1.11.exe",
+    setupUrl: "http://113.44.38.81:3100/releases/ChaosXCode_Setup_v0.1.12.exe",
     zipUrl: "http://113.44.38.81:3100/releases/ChaosXCode-windows-x64.zip",
     // 可选：CDN 根地址（不带结尾斜杠），留空则使用上面的显式 URL。
     // 例：https://chaos-x-code-1250000000.cos.ap-guangzhou.myqcloud.com/releases

@@ -259,6 +259,8 @@ function ProviderCard({ p }: { p: ProviderSummary }) {
 export function SettingsPanel() {
   const providers = useApp((s) => s.providers);
   const settings = useApp((s) => s.settings);
+  // v0.1.12：Build / Goal + 完全权限时工作区沙箱解除（Ask / Plan 始终保留）。
+  const sandboxLifted = !!settings.fullAccess && (settings.chatMode === "build" || settings.chatMode === "goal");
   const updateSettings = useApp((s) => s.updateSettings);
   const exportLogs = useApp((s) => s.exportLogs);
   const clearCache = useApp((s) => s.clearCache);
@@ -391,13 +393,13 @@ export function SettingsPanel() {
             : settings.chatMode === "plan"
               ? "Plan：只开放只读工具，Agent 先调研并输出分步实施计划，不直接改文件。"
               : settings.chatMode === "goal"
-                ? "Goal：围绕目标自主多步执行，不限制工具调用轮次；写入文件与命令默认需审批（开启完全权限后直接执行）。"
-                : "Build：可调用全部工具；写入文件、修改文件与运行命令默认需审批，开启完全权限后直接执行。"}
+                ? "Goal：围绕目标自主多步执行，不限制工具调用轮次；写入文件与命令默认需审批（开启完全权限后直接执行并解除工作区沙箱）。"
+                : "Build：可调用全部工具；写入文件、修改文件与运行命令默认需审批，开启完全权限后直接执行并解除工作区沙箱。"}
         </div>
 
         <div className="mt-1.5 rounded-[8px] border border-[var(--border)] bg-black/20 px-2.5 py-1.5 text-[10.5px] leading-relaxed text-[var(--text-faint)]">
           当前生效审批策略：<span className="mono text-[var(--text-sub)]">{settings.approvalMode}</span>
-          （Ask / Plan 强制只读；Build / Goal {settings.fullAccess ? "完全权限：无需任何审批，直接执行" : "强制审批，不允许自动放行写入与命令"}）。
+          （Ask / Plan 强制只读并保留沙箱；Build / Goal {settings.fullAccess ? "完全权限：无需任何审批，直接执行，且工作区沙箱已解除" : "强制审批，不允许自动放行写入与命令，工作区沙箱保持启用"}）。
         </div>
 
         <div className="my-2.5 h-px bg-[var(--border)]" />
@@ -419,7 +421,10 @@ export function SettingsPanel() {
             </span>
             <span className="mt-0.5 block text-[10.5px] leading-relaxed text-[var(--text-faint)]">
               开启后 Build / Goal 下的写入文件、修改、批量修改、删除文件、运行命令与写入 Mod 全部直接执行，不再弹出任何审批卡片；
-              工作区路径沙箱、内核只读保护与 Mod 静态扫描仍然强制生效。Ask / Plan 始终只读，无法开启。
+              <span className="text-[#fca5a5]">同时解除工作区路径沙箱</span>：文件工具可读写工作区之外的任意路径，run_command 的 cwd 可指向任意已存在目录。
+              <span className="mt-0.5 block">
+                内核只读保护（<span className="mono">.chaos</span>、<span className="mono">kernel.lock.json</span> 与不可变内核文件）、Mod iframe 沙箱、内核级隐私保护与内核防篡改保护仍然强制生效。Ask / Plan 始终只读且保留沙箱，无法开启。
+              </span>
             </span>
           </span>
           <button
@@ -504,14 +509,20 @@ export function SettingsPanel() {
         <div className="my-2.5 h-px bg-[var(--border)]" />
 
         <div className="flex items-start gap-2">
-          <ShieldCheck size={15} className="mt-0.5 flex-shrink-0 text-[#86efac]" />
+          <ShieldCheck size={15} className={`mt-0.5 flex-shrink-0 ${sandboxLifted ? "text-[#fca5a5]" : "text-[#86efac]"}`} />
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
               <span className="text-[11.5px] font-medium text-[var(--text-main)]">工作区沙箱限制</span>
-              <span className="chip chip-success !h-[18px] !px-1.5 !text-[10px]">强制启用</span>
+              {sandboxLifted ? (
+                <span className="chip chip-danger !h-[18px] !px-1.5 !text-[10px]">已解除（完全权限）</span>
+              ) : (
+                <span className="chip chip-success !h-[18px] !px-1.5 !text-[10px]">强制启用</span>
+              )}
             </div>
             <div className="mt-1 text-[11px] leading-relaxed text-[var(--text-faint)]">
-              所有文件读写与命令工作目录均限定在当前工作区内；后端校验路径规范化结果，拒绝 ../ 越界、符号链接逃逸与工作区外绝对路径。
+              {sandboxLifted
+                ? "完全权限已开启：工作区路径沙箱已解除，文件工具与命令可访问工作区之外任意路径（含 ../ 越界与工作区外绝对路径）；内核文件与 .chaos 写保护、Mod 沙箱、隐私与防篡改保护不受影响。关闭完全权限或切换到 Ask / Plan 后自动恢复沙箱。"
+                : "所有文件读写与命令工作目录均限定在当前工作区内；后端校验路径规范化结果，拒绝 ../ 越界、符号链接逃逸与工作区外绝对路径。开启完全权限（Build / Goal）可解除此限制。"}
             </div>
           </div>
         </div>

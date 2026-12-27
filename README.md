@@ -2,28 +2,38 @@
 
 > 本地优先的 Windows 桌面 AI 编程工作台与编码 Agent —— 选择工作区 → 对话 → 工具调用 → 展示 Diff / 命令 → 人工审批（或完全权限直接执行）→ 应用修改 → 可回滚；内置一键应用内自动更新与可运行时自修改的 Mods 系统。
 
-- **版本**：`0.1.11`
+- **版本**：`0.1.12`
 - **产品名 / 标识**：Chaos X Code / `com.chaosxcode.app`
-- **GitHub 仓库**：<https://github.com/HHH201416/chaos-x-code>（Release：<https://github.com/HHH201416/chaos-x-code/releases/tag/v0.1.11>）
-- **npm CLI 包名**：`chaos-x-code`（GitHub Release 就绪，本地已生成 `release/chaos-x-code-0.1.11.tgz`；npm registry 发布需维护者先 `npm login --registry=https://registry.npmjs.org`，再执行 `npm publish release/chaos-x-code-0.1.11.tgz --registry=https://registry.npmjs.org --access public`）
+- **GitHub 仓库**：<https://github.com/HHH201416/chaos-x-code>（Release：<https://github.com/HHH201416/chaos-x-code/releases/tag/v0.1.12>）
+- **npm CLI 包名**：`chaos-x-code`（GitHub Release 就绪，本地已生成 `release/chaos-x-code-0.1.12.tgz`；npm registry 发布需维护者先 `npm login --registry=https://registry.npmjs.org`，再执行 `npm publish release/chaos-x-code-0.1.12.tgz --registry=https://registry.npmjs.org --access public`）
 - **技术栈**：Tauri 2 + React 18 + TypeScript + Vite 6 + Tailwind CSS + Zustand + Monaco Editor + xterm.js + lucide-react；Rust 后端（文件系统 / PTY 与命令 / 审批 / Git / AES-256-GCM 密钥库 / Provider 代理 / `.chaos` 初始化 / SQLite / Mod 扫描与沙箱宿主 / Tauri Updater）
 - **许可**：MIT（见 [`LICENSE.txt`](./LICENSE.txt)，内含中文隐私与数据说明）
 
-> **v0.1.11 重点：内核强制保护模式 · 安装目录 / 数据目录被删除或编辑即全局锁定**
+> **v0.1.12 重点：完全权限（Full Access）解除工作区沙箱**
+>
+> - **完全权限 = 免审批 + 解除工作区路径沙箱**：设置 → 模式与安全开启「完全权限（Full Access）」（Build / Goal）后，全部文件工具可读写工作区之外的任意绝对路径与 `../` 越界相对路径，`run_command` 的 `cwd` 可指向任意已存在绝对目录；`workspaceRestriction` 动态派生为 `false` 并持久化。
+> - **工作区外写入可回滚**：完全权限下在工作区外写入 / 修改 / 删除文件同样写入 `checkpoints`，`rollback` 按绝对路径恢复；系统提示词（`services/tools.ts`）动态告知模型沙箱已解除及可用路径规则。
+> - **仍不可关闭的边界**：任意路径段中的 `.chaos`（含 `%USERPROFILE%\.chaos`）、`kernel.lock.json` 与不可变内核文件的相对 / 绝对路径写入仍被 `protected_write_reason` 拒绝；`command_touches_protected` 继续拦截涉及 `.chaos` 或内核目录的命令；Mod iframe 沙箱、内核级隐私保护、内核防篡改保护与内核强制保护模式全部保留。Ask / Plan 始终只读并强制沙箱；关闭完全权限或切换 Ask / Plan 立即恢复沙箱。
+> - **持久化与全局同步**：Rust `security/paths.rs` 新增 `UNRESTRICTED` 原子开关与 `set_unrestricted` / `unrestricted`，`security::paths::to_workspace_rel` / `resolve_in_workspace` / `util::resolve_cwd` 据此放行工作区外路径；`settings_get` / `settings_set` / 启动初始化 / 每 3 秒看门狗 / 云同步后 `settingsGet` 均会校准；`workspaceRestriction` 由 `fullAccess && build/goal` 推导，数据库不再能单方面关闭沙箱。
+> - **界面**：顶栏模式徽标显示「完全权限 · 无沙箱」，设置页「工作区沙箱限制」显示红色「已解除（完全权限）」并说明可访问范围与仍生效的保护。
+> - **新增测试**：`apps/desktop/src-tauri/tests/full_access.rs`（4 项：默认沙箱拒绝越界、完全权限解析并写入工作区外路径 / cwd、`.chaos` 与内核写保护仍生效、设置动态派生与持久化）。
+> - **发布配置**：`latest.json`（version 0.1.12）、安装包、绿色版 zip、官网与 CLI 发布配置同步升级至 0.1.12；服务端升级至 0.1.12 并同步上传安装包镜像；npm 包 `chaos-x-code@0.1.12` 已打包待发布。
+>
+> **v0.1.12 重点：内核强制保护模式 · 安装目录 / 数据目录被删除或编辑即全局锁定**
 >
 > - **持续监控安装目录与数据目录（始终开启，不依赖任何开关）**：启动时记录基线 —— 安装目录（`chaos-x-code.exe`、`WebView2Loader.dll`、`LICENSE.txt`、`icon.ico`、`uninstall.exe`，存在才纳入）的 SHA-256；数据目录 `%USERPROFILE%\.chaos` 下的 `config.json` / `providers.json` / `projects.json` / `account.json` / `sync_state.json`、vault 文件与 `vault / logs / cache / themes / sessions / outbox / sync / cloud` 子目录；`chaos.db` 单独做 SQLite 文件头、12 张核心表结构与 `PRAGMA quick_check` 完整性校验。应用自身写入 vault 后会自动刷新数据基线，不会误报。
 > - **检测到删除 / 编辑立刻进入全局锁定页面**：后台看门狗每秒巡检（数据库深度校验每 10 秒），发现安装目录 / 数据目录中的文件或目录被删除、编辑、替换，立即锁存「内核强制保护模式」状态：取消所有在途模型请求与 shell 命令、停止云同步与自动化任务，前端收到 `kernel://force-lock` 事件后立即把整个界面替换为与「内核完整性校验失败」同款的红色全屏锁定页，标题为 **「检测到内核被篡改，已进入内核强制保护模式」**，列出每个被篡改 / 删除的路径、原因与 expected / actual 摘要，所有界面操作被冻结。
 > - **恢复方式**：恢复被修改 / 删除的文件（或重新安装官方版本）后点击「重新校验」——按启动基线复查全部通过才解除锁定，否则继续保持冻结；点击「退出应用」关闭程序，重启且目录完整即可正常进入。锁定期间 `provider_chat_stream` / `run_command` / `tool_execute` 等入口直接拒绝执行。
 > - **新增接口**：Rust `security/guard.rs`（`init` / `inspect` / `engage` / `recheck` / `refresh_data_baseline` / `active`），Tauri 命令 `kernel_force_status`、`kernel_force_recheck`，事件 `kernel://force-lock`；前端 `ForceLockStatus`、`kernelForceStatus` / `kernelForceRecheck` / `onKernelForceLock`、`useMods.forceLock` 与共享锁定页组件 `TamperLockScreen` / `ForceLockedScreen`。
-> - **发布配置**：`latest.json`（version 0.1.11）、安装包、绿色版 zip、官网与 CLI 发布配置同步升级至 0.1.11；服务端升级至 0.1.11 并同步上传安装包镜像；npm 包 `chaos-x-code@0.1.11` 已打包待发布。
+> - **发布配置**：`latest.json`（version 0.1.12）、安装包、绿色版 zip、官网与 CLI 发布配置同步升级至 0.1.12；服务端升级至 0.1.12 并同步上传安装包镜像；npm 包 `chaos-x-code@0.1.12` 已打包待发布。
 >
-> **v0.1.11 重点：设置页新增「内核级隐私保护」与「内核防篡改保护」（锁定 .chaos 根目录）**
+> **v0.1.12 重点：设置页新增「内核级隐私保护」与「内核防篡改保护」（锁定 .chaos 根目录）**
 >
 > - **内核级隐私保护**：设置 → 模式与安全新增开关，默认关闭。开启后内核在出口统一强化脱敏：发往模型服务商的对话 / 工具调用参数 / 工具返回内容（`provider_chat_stream` 在进入网络前递归脱敏），以及日志、审计与错误信息（`audit::redact`）中的 PEM 私钥块、`sk-` / `ghp_` / `github_pat_` / `AKIA` / `AIza` / `xoxb-` 令牌、Bearer 令牌、password / secret / token / api_key 键值对、邮箱、手机号、身份证号、银行卡号与本地用户名路径（`C:\Users\<name>`、`/home/<name>`、`/Users/<name>`）全部替换为掩码；本地数据库原文、vault 与云端同步数据不经过该出口，保持原样。
 > - **内核防篡改保护（锁定 .chaos 根目录）**：设置 → 模式与安全新增开关，默认关闭。开启后立即锁定 `%USERPROFILE%\.chaos`：`icacls /inheritance:r` 断开权限继承，仅保留当前用户 / SYSTEM / Administrators 完全控制，移除 Everyone / Users / Authenticated Users 的权限；根目录设为只读；写入受保护锁定标记 `.kernel-locked.json`（Hidden + ReadOnly，绑定 `kernel.lock.json` 的 SHA-256 与当前用户 SID）。关闭开关时自动恢复权限继承与可写状态并删除标记。
 > - **启动与运行时持续校验**：应用启动时加载保护设置并上锁；后台看门狗每 3 秒检查锁定标记、只读属性、权限继承与内核锁摘要，失效时自动重新上锁并发出 `kernel://protection` 事件让前端重新校验；`kernel_verify` 在防篡改开启时校验目录锁定，锁定被解除 / 标记被改 / 权限继承被恢复会让应用进入「内核完整性校验失败，已拒绝启动」拦截页。锁定失败时设置保存自动回滚并提示原因。
 > - **设置页可见状态**：模式与安全区域显示两个开关、状态徽标（已开启 / 已锁定 .chaos）、锁定根目录路径与详细校验结果；设置项 `kernelPrivacy` / `kernelAntiTamper` 持久化在 SQLite `settings` 并随云同步一并同步（新设备登录或重启后自动生效）。
-> - **发布配置**：`latest.json`（version 0.1.11）、安装包、绿色版 zip、官网与 CLI 发布配置同步升级至 0.1.11；服务端升级至 0.1.11 并同步上传安装包镜像；npm 包 `chaos-x-code@0.1.11` 已打包待发布。
+> - **发布配置**：`latest.json`（version 0.1.12）、安装包、绿色版 zip、官网与 CLI 发布配置同步升级至 0.1.12；服务端升级至 0.1.12 并同步上传安装包镜像；npm 包 `chaos-x-code@0.1.12` 已打包待发布。
 >
 > **v0.1.9 重点：登录即自动全量恢复 · 12 类应用数据云同步 · 账号与数据云端持久保存 · 后台定时自动拉取**
 >
@@ -58,7 +68,7 @@
 > **v0.1.5 重点：应用内一键更新 + Mods 运行时自修改系统 + Codex 风格完整工具集 + 完全权限 + 自动滚动到底部**
 >
 > - **应用内一键更新（与 AXIS 一致）**：基于 Tauri 2 官方 `tauri-plugin-updater`，endpoint 为 `https://github.com/HHH201416/chaos-x-code/releases/latest/download/latest.json`。点击「检查更新」后显示当前版本 / 最新版本 / 更新日志（无更新提示“当前已是最新版本”）；发现新版本点击「安装更新」→ 应用内后台下载（百分比 / 已下载 / 总大小 / 阶段，不跳转 GitHub、不手动下载）→ 自动校验 minisign 更新签名与 SHA-256（失败即停止并中文提示）→ 静默安装（自定义 NSIS `/S /UPDATE /R`，不弹向导、不弹黑框）→ 安装完成自动 relaunch 重启进入新版本。状态（检查中 / 发现新版本 / 下载中 / 校验中 / 安装中 / 待重启 / 已是最新 / 失败）在顶部栏、设置页「关于与更新」、底部状态栏与全屏浮层同步展示；发布脚本自动签名并生成 `latest.json`。
-> - **Mods 运行时自修改系统（类 Claude Code，带强制安全边界）**：5 个运行时事件 `prompt.before / tool.before / tool.after / permission.request / ui.render`，hook 签名 `($, e, next) => result`（observe / rewrite / answer / wrap）；Mod 代码运行在隐藏 `sandbox="allow-scripts"` iframe 中，通过 `postMessage`（随机 token）与宿主通信并支持热重载。强制安全边界：**不可变内核**（主进程入口、`lib.rs`、`commands/agent.rs`、`commands/mods.rs`、`security/*`、`src/kernel/*`，共 11 个文件）只读 + SHA-256 锁定（`kernel.lock.json`，启动校验，篡改即拒绝启动并告警）；**AST 静态扫描**（oxc，拦截 eval / new Function / 动态 import / require / process / worker / 网络 / DOM 访问 / 宿主 invoke / 受保护或系统路径 / 绕过审批 / 未知事件等）；**沙箱试运行**（保存前干跑 5 个示例事件）；**`.chaos/mods` 独立 Git 仓库快照 + `/mod undo` 回滚**；**连续 3 次自修改失败自动熔断**（需手动重置）；**自修改默认需确认**（设置可切自动应用，内核保护不可关闭）。对话中可让 Agent 直接写 Mod（`write_mod`），也支持 `/mod list | enable <id> | disable <id> | reload | undo` 命令与设置页 Mods 面板（已安装 / 新建导入 / 日志 / 快照与回滚 / 导入文件）。
+> - **Mods 运行时自修改系统（类 Claude Code，带强制安全边界）**：5 个运行时事件 `prompt.before / tool.before / tool.after / permission.request / ui.render`，hook 签名 `($, e, next) => result`（observe / rewrite / answer / wrap）；Mod 代码运行在隐藏 `sandbox="allow-scripts"` iframe 中，通过 `postMessage`（随机 token）与宿主通信并支持热重载。强制安全边界：**不可变内核**（主进程入口、`lib.rs`、`commands/agent.rs`、`commands/mods.rs`、`security/*`、`src/kernel/*`，共 14 个文件）只读 + SHA-256 锁定（`kernel.lock.json`，启动校验，篡改即拒绝启动并告警）；**AST 静态扫描**（oxc，拦截 eval / new Function / 动态 import / require / process / worker / 网络 / DOM 访问 / 宿主 invoke / 受保护或系统路径 / 绕过审批 / 未知事件等）；**沙箱试运行**（保存前干跑 5 个示例事件）；**`.chaos/mods` 独立 Git 仓库快照 + `/mod undo` 回滚**；**连续 3 次自修改失败自动熔断**（需手动重置）；**自修改默认需确认**（设置可切自动应用，内核保护不可关闭）。对话中可让 Agent 直接写 Mod（`write_mod`），也支持 `/mod list | enable <id> | disable <id> | reload | undo` 命令与设置页 Mods 面板（已安装 / 新建导入 / 日志 / 快照与回滚 / 导入文件）。
 > - **Codex 风格完整工具集与路径修复**：只读 `read_file / list_files / search_code / grep / glob / view_image / fetch_url / git_status / git_diff / git_log / git_show / update_plan / plan_get`；变更 `write_file / apply_patch / edit_file / multi_edit / delete_file / run_command / rollback / write_mod`（`shell / list_dir / web_fetch / todo_write` 等别名自动归一）。工作区路径沙箱升级：接受工作区内绝对路径（如 `D:\AXI\src\main.ts`、`\\?\`、正斜杠），越界仍拒绝并给出中文原因，修复了大量工具卡“路径越界：禁止使用盘符绝对路径”的失败。
 > - **完全权限（Full Access）**：设置页开启后，在 Build / Goal 模式下写入文件与执行命令不再弹出审批卡，直接执行；顶部栏显示红色“完全权限”徽标，Ask / Plan 仍保持只读。内核保护、路径沙箱与命令拦截在任何模式下都不可关闭。
 > - **会话自动滚动到底部**：流式正文、新消息、工具卡、审批卡出现时自动跟随到会话最底部；用户上滚查看历史后暂停跟随并在底部中央显示「回到底部」按钮，点击或重新发送后恢复跟随。
@@ -82,35 +92,35 @@
 
 | 产物 | 路径 | 说明 |
 | --- | --- | --- |
-| 安装包（推荐） | `release/ChaosXCode_Setup_v0.1.11.exe` | 6.56 MB（6,875,193 字节），中文深色玻璃风向导，按当前用户安装，无需管理员权限；支持 `/S /UPDATE /R` 静默更新 |
-| 绿色版压缩包 | `release/ChaosXCode-windows-x64.zip` | 7.18 MB（7,525,955 字节），解压后双击 `ChaosXCode-windows-x64\chaos-x-code.exe` 即可（前端与内置 API 配置已内嵌，离线可启动） |
-| 更新签名与清单 | `release/ChaosXCode_Setup_v0.1.11.exe.sig`、`release/latest.json` | minisign 签名（含 `version:0.1.11` 绑定）与 Tauri updater 清单 |
+| 安装包（推荐） | `release/ChaosXCode_Setup_v0.1.12.exe` | 6.56 MB（6,878,030 字节），中文深色玻璃风向导，按当前用户安装，无需管理员权限；支持 `/S /UPDATE /R` 静默更新 |
+| 绿色版压缩包 | `release/ChaosXCode-windows-x64.zip` | 7.18 MB（7,527,552 字节），解压后双击 `ChaosXCode-windows-x64\chaos-x-code.exe` 即可（前端与内置 API 配置已内嵌，离线可启动） |
+| 更新签名与清单 | `release/ChaosXCode_Setup_v0.1.12.exe.sig`、`release/latest.json` | minisign 签名（含 `version:0.1.12` 绑定）与 Tauri updater 清单 |
 | 校验文件 | `release/SHA256SUMS.txt`、`release/release-manifest.json` | 安装包与绿色版的 SHA-256 |
 
-GitHub Release（v0.1.11）同步提供以上文件：
+GitHub Release（v0.1.12）同步提供以上文件：
 
-- 发布页：`https://github.com/HHH201416/chaos-x-code/releases/tag/v0.1.11`
+- 发布页：`https://github.com/HHH201416/chaos-x-code/releases/tag/v0.1.12`
 - 更新清单：`https://github.com/HHH201416/chaos-x-code/releases/latest/download/latest.json`
-- 安装包直链：`https://github.com/HHH201416/chaos-x-code/releases/download/v0.1.11/ChaosXCode_Setup_v0.1.11.exe`
-- 签名直链：`https://github.com/HHH201416/chaos-x-code/releases/download/v0.1.11/ChaosXCode_Setup_v0.1.11.exe.sig`
-- 绿色版直链：`https://github.com/HHH201416/chaos-x-code/releases/download/v0.1.11/ChaosXCode-windows-x64.zip`
+- 安装包直链：`https://github.com/HHH201416/chaos-x-code/releases/download/v0.1.12/ChaosXCode_Setup_v0.1.12.exe`
+- 签名直链：`https://github.com/HHH201416/chaos-x-code/releases/download/v0.1.12/ChaosXCode_Setup_v0.1.12.exe.sig`
+- 绿色版直链：`https://github.com/HHH201416/chaos-x-code/releases/download/v0.1.12/ChaosXCode-windows-x64.zip`
 
 华为云镜像（国内推荐，与应用内更新优先线路一致）：
 
-- 安装包镜像：`http://113.44.38.81:3100/releases/ChaosXCode_Setup_v0.1.11.exe`
-- 备用版本：`http://113.44.38.81:3100/releases/ChaosXCode_Setup_v0.1.6.exe`（v0.1.5 / v0.1.6 客户端若更新已卡在 0%，请先手动安装 v0.1.11）
+- 安装包镜像：`http://113.44.38.81:3100/releases/ChaosXCode_Setup_v0.1.12.exe`
+- 备用版本：`http://113.44.38.81:3100/releases/ChaosXCode_Setup_v0.1.6.exe`（v0.1.5 / v0.1.6 客户端若更新已卡在 0%，请先手动安装 v0.1.12）
 
 静默安装 / 静默更新 / 卸载（`/D=` 必须是最后一个参数且不能加引号）：
 
 ```powershell
 # 默认安装到 %LOCALAPPDATA%\Programs\ChaosXCode
-.\release\ChaosXCode_Setup_v0.1.11.exe /S
+.\release\ChaosXCode_Setup_v0.1.12.exe /S
 
 # 指定目录静默安装
-.\release\ChaosXCode_Setup_v0.1.11.exe /S /D=D:\Apps\ChaosXCode
+.\release\ChaosXCode_Setup_v0.1.12.exe /S /D=D:\Apps\ChaosXCode
 
 # 静默更新（应用内更新使用的参数组合：先结束旧进程再覆盖安装，完成后自动重启）
-.\release\ChaosXCode_Setup_v0.1.11.exe /S /UPDATE /R
+.\release\ChaosXCode_Setup_v0.1.12.exe /S /UPDATE /R
 
 # 静默卸载（默认保留 %USERPROFILE%\.chaos）
 & "$env:LOCALAPPDATA\Programs\ChaosXCode\uninstall.exe" /S
@@ -119,15 +129,15 @@ GitHub Release（v0.1.11）同步提供以上文件：
 当前构建校验和（与 `release/SHA256SUMS.txt` 一致）：
 
 ```text
-ChaosXCode_Setup_v0.1.11.exe    e510a983f3f3f1a5b51bf128cccd057c058f5d65440279ef97e57fe196f10980   6,875,193 bytes
-ChaosXCode-windows-x64.zip     54266403e7cc62decdb38be75fea6b95a2f21db9f98a1edaf55f2b035199c8e5   7,525,955 bytes
+ChaosXCode_Setup_v0.1.12.exe    9161ec725236fc37e049cdec817dc61f654e31b095bdcce72a8dadd96b0c24a9   6,878,030 bytes
+ChaosXCode-windows-x64.zip     4eff0cbf3afd0fbf0ac2e8e648b0e2f62ab3ab8362151ac99ef047e715306c25   7,527,552 bytes
 ```
 
-内嵌主程序 `chaos-x-code.exe`：11,846,656 字节（11.30 MB），SHA-256 `2c75c6b511f83b9a…`。
+内嵌主程序 `chaos-x-code.exe`：11,850,752 字节（11.30 MB），SHA-256 `5d7509141cf92f43…`。
 
 ### 1.2 检查更新与应用内自动更新（Tauri Updater + NSIS 静默更新）
 
-- **入口**：顶部栏右侧下载图标（发现新版本时显示绿点；检查/更新中旋转）、底部状态栏版本按钮（显示 `v0.1.11 已是最新` / `发现新版本 vX` / `下载中 N%` 等）、「设置 → 关于与更新 → 检查更新 / 安装更新」；启动后约 1.6 秒自动静默检查一次。
+- **入口**：顶部栏右侧下载图标（发现新版本时显示绿点；检查/更新中旋转）、底部状态栏版本按钮（显示 `v0.1.12 已是最新` / `发现新版本 vX` / `下载中 N%` 等）、「设置 → 关于与更新 → 检查更新 / 安装更新」；启动后约 1.6 秒自动静默检查一次。
 - **配置**（`apps/desktop/src-tauri/tauri.conf.json` → `plugins.updater`）：
   - `endpoints`: `["https://github.com/HHH201416/chaos-x-code/releases/latest/download/latest.json"]`
   - `pubkey`: minisign 公钥（仅公钥入库；私钥只保存在本机 `%USERPROFILE%\.chaos-updater\chaos-x-code.key` 或 CI Secrets，绝不提交 Git）
@@ -136,13 +146,13 @@ ChaosXCode-windows-x64.zip     54266403e7cc62decdb38be75fea6b95a2f21db9f98a1edaf
 
 ```json
 {
-  "version": "0.1.11",
-  "notes": "Chaos X Code v0.1.11 …",
+  "version": "0.1.12",
+  "notes": "Chaos X Code v0.1.12 …",
   "pub_date": "2026-12-25T10:46:36Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "<ChaosXCode_Setup_v0.1.11.exe.sig 全文，minisign 签名>",
-      "url": "https://github.com/HHH201416/chaos-x-code/releases/download/v0.1.11/ChaosXCode_Setup_v0.1.11.exe"
+      "signature": "<ChaosXCode_Setup_v0.1.12.exe.sig 全文，minisign 签名>",
+      "url": "https://github.com/HHH201416/chaos-x-code/releases/download/v0.1.12/ChaosXCode_Setup_v0.1.12.exe"
     }
   }
 }
@@ -155,10 +165,10 @@ ChaosXCode-windows-x64.zip     54266403e7cc62decdb38be75fea6b95a2f21db9f98a1edaf
   4. **回退重启**（`update_relaunch`）：非 Windows 或安装调用返回后兜底执行 `app.restart()`。
 - **状态展示**：阶段 `checking / downloading / verifying / downloaded / installing / relaunching / error` 与 `updateMessage`（当前线路 / 切换提示）在顶部栏、设置页、底部状态栏、`UpdateModal` 与 `UpdateOverlay` 同步展示。
 - **失败处理**：`friendly_updater_error` 将插件错误映射为中文；`describe_download_error` 将超时 / 无法连接 / 下载中断映射为中文。`startUpdateInstall` 捕获错误后恢复 `updateInstalling=false`、重新打开 `UpdateModal` 显示原因并允许重试；若安装器已接管进程导致 IPC 关闭，则提示“安装程序已接管更新，应用正在重启…”。
-- **签名与发布**：`scripts/pack-release.mjs` 调用 `tauri signer sign --app-version 0.1.11` 生成 `release/ChaosXCode_Setup_v0.1.11.exe.sig` 并写出 `release/latest.json`（含 `mirrors` 镜像列表）；`scripts/publish-github.mjs` 上传 `ChaosXCode_Setup_v0.1.11.exe`、`.sig`、`latest.json`、`ChaosXCode-windows-x64.zip`、`SHA256SUMS.txt`。发布后需将安装包上传至服务器 `/root/chaos-x-server/releases/` 作为镜像。
-- **说明**：从 v0.1.5 起支持应用内一键更新；v0.1.5 / v0.1.6 因无超时限制在 GitHub 资产域名不可达时会卡在 0%，需手动安装一次 v0.1.11；从 v0.1.8 起后续版本均由带超时与镜像回退的流程完成（`version:0.1.11`）。
+- **签名与发布**：`scripts/pack-release.mjs` 调用 `tauri signer sign --app-version 0.1.12` 生成 `release/ChaosXCode_Setup_v0.1.12.exe.sig` 并写出 `release/latest.json`（含 `mirrors` 镜像列表）；`scripts/publish-github.mjs` 上传 `ChaosXCode_Setup_v0.1.12.exe`、`.sig`、`latest.json`、`ChaosXCode-windows-x64.zip`、`SHA256SUMS.txt`。发布后需将安装包上传至服务器 `/root/chaos-x-server/releases/` 作为镜像。
+- **说明**：从 v0.1.5 起支持应用内一键更新；v0.1.5 / v0.1.6 因无超时限制在 GitHub 资产域名不可达时会卡在 0%，需手动安装一次 v0.1.12；从 v0.1.8 起后续版本均由带超时与镜像回退的流程完成（`version:0.1.12`）。
 
-> 当前版本 `0.1.11` 已是最新 Release；后续发布 `v0.1.11+` 后，旧版本客户端即会提示“发现新版本”。
+> 当前版本 `0.1.12` 已是最新 Release；后续发布 `v0.1.12+` 后，旧版本客户端即会提示“发现新版本”。
 
 ### 1.3 从源码启动（开发模式）
 
@@ -215,7 +225,7 @@ npm install -g chaos-x-code && chaos-x-code
 ```bash
 npm --prefix packages/cli pack --dry-run   # 核对仅 11 个文件
 npm login --registry=https://registry.npmjs.org
-npm publish release/chaos-x-code-0.1.11.tgz --registry=https://registry.npmjs.org --access public
+npm publish release/chaos-x-code-0.1.12.tgz --registry=https://registry.npmjs.org --access public
 ```
 
 ---
@@ -242,7 +252,7 @@ chaos-x-code/
 │     ├─ build.rs                   # 复制系统 winsqlite3.dll 为 vendor/sqlite/libsqlite3.dll
 │     ├─ Cargo.toml                 # [lib] crate-type = ["staticlib", "rlib"]；[features] custom-protocol
 │     └─ tauri.conf.json            # 版本 0.1.5；plugins.updater.pubkey / endpoints / installMode
-├─ kernel.lock.json                  # ★ 不可变内核 11 个文件的 SHA-256 锁定清单（入库，运行时校验）
+├─ kernel.lock.json                  # ★ 不可变内核 14 个文件的 SHA-256 锁定清单（入库，运行时校验）
 ├─ packages/cli/                     # npm 包 chaos-x-code（bin + lib + release.json）
 ├─ website/                          # 官方下载页（index.html / styles.css / download.js / assets / favicon.ico）
 ├─ branding/                         # 品牌资源：logo.svg、icon.ico、installer-header.bmp、installer-sidebar.bmp
@@ -391,7 +401,7 @@ chaos-x-code/
 
 - **沙箱执行**（`apps/desktop/src/kernel/sandbox.ts`、`runtime.ts`）：每个运行时实例创建一个隐藏 `<iframe sandbox="allow-scripts">`（不透明源，无法访问应用 DOM / 存储），TypeScript 源码经 `typescript.transpileModule` 转为 CommonJS 后以 `new Function` 在 iframe 内加载，宿主与 iframe 仅通过 `postMessage` + 每实例随机 token 通信；事件调用带超时保护，失败时 fail-open 回退原载荷（`permission.request` 回退 `{ decision: "ask" }`）并记录日志。
 - **强制安全边界**：
-  1. **不可变内核**：`apps/desktop/src-tauri/src/main.rs`、`lib.rs`、`commands/agent.rs`、`commands/mods.rs`、`security/{mod,paths,vault,audit}.rs` 与 `apps/desktop/src/kernel/{approvalGate,runtime,sandbox}.ts` 共 11 个文件；Agent 与 Mod 均不可写（工具路径与命令拦截双重保护）。
+  1. **不可变内核**：`apps/desktop/src-tauri/src/main.rs`、`lib.rs`、`commands/agent.rs`、`commands/mods.rs`、`security/{mod,paths,vault,audit,privacy,tamper,guard}.rs` 与 `apps/desktop/src/kernel/{approvalGate,runtime,sandbox}.ts` 共 14 个文件；Agent 与 Mod 均不可写（工具路径与命令拦截双重保护）。
   2. **哈希锁定**：`kernel.lock.json` 记录上述文件 SHA-256；启动时 `App.tsx` 调 `verifyKernel()`（`kernel_verify` 命令），任一不一致即显示 `KernelBlockedScreen`「内核完整性校验失败，已拒绝启动」并列出篡改文件、期望 / 实际摘要，提供「重新校验」与「退出应用」。**修改任何内核文件后必须执行 `npm run kernel:lock` 重新生成清单**。
   3. **AST 静态扫描**（`commands/mods.rs`，基于 `oxc` 0.38）：保存 / 校验时解析源码，规则覆盖空源码、语法错误、体积超限、`import` 声明、动态 `import()`、`Function` 构造器、Worker、`eval`、`require`、`process`、网络 API、运行时逃逸、DOM 访问、宿主 `invoke`、受保护路径与系统路径字符串、绕过审批、未知事件名、事件名必须为字符串字面量、缺少 `register` 导出等。
   4. **沙箱试运行**：新建面板与 Agent `write_mod` 预检均先在临时沙箱注册并试跑 5 个示例事件（其中 `tool.before` 若阻断普通只读工具 `read_file` 即判失败），通过后才允许保存。
@@ -546,7 +556,7 @@ node scripts/publish-github.mjs              # 推送代码、更新 v0.1.5 标�
 | 前端类型检查 + 构建 | `tsc --noEmit` 0 错误；`vite build` 成功产出 `dist` |
 | Rust release 构建 | `node scripts/build-app.mjs`：`cargo build --release --features custom-protocol` 成功；`chaos-x-code.exe` 11,493,376 字节（10.96 MB），内嵌前端与内置默认 API 配置 |
 | Rust 单元测试 | `cargo test --release --features custom-protocol --lib`：19/19 通过（含路径沙箱、Mod AST 扫描、Mod 保存与回滚、熔断、Provider 解析、更新错误映射等） |
-| 内核锁 | `node scripts/gen-kernel-lock.mjs` 生成 `kernel.lock.json`（11 个不可变内核文件）；逐文件 SHA-256 复核全部一致 |
+| 内核锁 | `node scripts/gen-kernel-lock.mjs` 生成 `kernel.lock.json`（14 个不可变内核文件）；逐文件 SHA-256 复核全部一致 |
 | 安装包构建 | `ChaosXCode_Setup_v0.1.5.exe` 6,766,363 字节，SHA-256 `c691f684…47de4`；`/S /UPDATE /R` 静默更新逻辑编译通过 |
 | 更新签名与清单 | `ChaosXCode_Setup_v0.1.5.exe.sig`（436 字节，信任注释含 `version:0.1.5`）；`latest.json`（`version: 0.1.5`、`url` 指向 `releases/download/v0.1.5/ChaosXCode_Setup_v0.1.5.exe`、`signature` 为完整签名） |
 | 静默升级安装 | 已安装环境执行 `ChaosXCode_Setup_v0.1.5.exe /S /UPDATE`：退出码 0，`%LOCALAPPDATA%\Programs\ChaosXCode\chaos-x-code.exe` 更新为 11,493,376 字节且 SHA-256 与构建产物一致；`FileVersion=0.1.5`、注册表 `DisplayVersion=0.1.5` |

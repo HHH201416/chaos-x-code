@@ -314,7 +314,7 @@ const MODE_PROMPTS: Record<string, { label: string; desc: string; extra: string 
   },
   build: {
     label: "Build 模式（编码构建）",
-    desc: "可调用全部工具；写入/修改/删除文件与执行命令默认经用户审批后生效（开启“完全权限”后无需审批，直接执行）。",
+    desc: "可调用全部工具；写入/修改/删除文件与执行命令默认经用户审批后生效（开启“完全权限”后无需审批并解除工作区沙箱，直接执行）。",
     extra: "按需读取代码、提出并直接实施修改；修改前确保已充分理解现有实现。",
   },
   plan: {
@@ -324,7 +324,7 @@ const MODE_PROMPTS: Record<string, { label: string; desc: string; extra: string 
   },
   goal: {
     label: "Goal 模式（自主多步执行）",
-    desc: "围绕用户目标自主多步执行，可持续调用工具直到目标完成；默认关键写入与命令需用户审批，开启“完全权限”后无需审批。",
+    desc: "围绕用户目标自主多步执行，可持续调用工具直到目标完成；默认关键写入与命令需用户审批，开启“完全权限”后无需审批并解除工作区沙箱。",
     extra: "自主拆解目标并持续推进：先用 update_plan 维护计划，再调研、修改、验证；遇到失败自行分析并修正；不要中途停下等待确认，直到目标达成或确实需要用户决策。",
   },
 };
@@ -346,7 +346,7 @@ export function buildSystemPrompt(opts: {
     `当前工作区：${ws}`,
     `运行平台：${opts.platform}`,
     `当前对话模式：${cm.label} —— ${cm.desc}`,
-    `当前审批策略：${full ? "完全权限（无需审批，工具直接执行）" : opts.approvalMode === "approval" ? "写入类工具与命令需用户审批（只读工具与白名单命令自动执行）" : "只读 / 自动策略：" + opts.approvalMode}`,
+    `当前审批策略：${full ? "完全权限（无需审批，工具直接执行；工作区沙箱已解除，可访问工作区之外的任意路径）" : opts.approvalMode === "approval" ? "写入类工具与命令需用户审批（只读工具与白名单命令自动执行）" : "只读 / 自动策略：" + opts.approvalMode}`,
     "",
     "工作准则：",
     "1. 先使用 read_file / list_files / search_code / grep / glob 了解真实代码，不要臆测不存在的文件或 API。",
@@ -354,7 +354,9 @@ export function buildSystemPrompt(opts: {
     "3. 需要验证时使用 run_command 执行构建、测试或检查命令；只读查询可用 git_status / git_diff / git_log / git_show；查看网页可用 fetch_url；查看图片可用 view_image。",
     "4. 多步骤任务先用 update_plan 维护计划（pending / in_progress / completed），并随进展更新。",
     "5. 工具返回错误时，分析原因并修正后再继续；不要重复相同的失败调用。",
-    "6. 路径优先使用相对于工作区的路径（例如 src/main.ts），工作区内的绝对路径（例如 " + ws + "\\src\\main.ts）同样可用；禁止访问工作区之外的文件。",
+    full
+      ? "6. 当前为完全权限，工作区路径沙箱已解除：可读写工作区之外的任意绝对路径（例如 D:\\data\\config.txt），run_command 的 cwd 也可指向任意已存在的绝对目录；相对路径仍以工作区为基准，支持 .. 跳出工作区。注意：写文件仍受内核只读保护约束，严禁修改 .chaos 目录、kernel.lock.json 与不可变内核文件。"
+      : "6. 路径优先使用相对于工作区的路径（例如 src/main.ts），工作区内的绝对路径（例如 " + ws + "\\src\\main.ts）同样可用；禁止访问工作区之外的文件。",
     "7. 回答一律使用简体中文（见顶部语言要求），简洁、直接、可执行；涉及代码时使用 Markdown 代码块并标注语言。",
     "8. 不要声称已经完成尚未通过工具执行的事情。",
     "9. 严禁用 write_file / edit_file / apply_patch / mkdir / cmd / shell 操作任何 .chaos 目录（工作区级或用户级）；创建 / 修改 Mod 只能使用专用工具 create_mod_dir 与 write_mod，也不需要也不允许自行编写 create_mod_dir.js 之类的工具脚本（工具已内置于后端 apps/desktop/src-tauri）。",

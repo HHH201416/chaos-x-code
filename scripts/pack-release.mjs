@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
-const VERSION = "0.1.11";
+const VERSION = "0.1.12";
 const GITHUB_OWNER_DEFAULT = "HHH201416";
 // 华为云安装包镜像（与云同步同一台服务器 /releases）。写入 latest.json 的
 // mirrors 字段，客户端更新器优先从镜像下载，失败/超时自动切换 GitHub 主线路。
@@ -196,10 +196,10 @@ async function main() {
   const updaterNotes = [
     `Chaos X Code v${VERSION}`,
     "",
-    "· 新增内核强制保护模式：持续监控安装目录与 %USERPROFILE%\\.chaos 数据目录，启动时记录文件 SHA-256 基线，数据库另做文件头、核心表结构与完整性校验。",
-    "· 检测到安装目录或数据目录的文件被删除 / 编辑时，立即进入全局锁定页面（与内核完整性校验失败页同款，显示「检测到内核被篡改，已进入内核强制保护模式」），冻结所有界面操作并取消在途请求与命令。",
-    "· 锁定期间云同步、自动化与工具调用全部停止；恢复被修改 / 删除的文件后点击「重新校验」通过即可解除锁定，或退出应用。",
-    "· vault 由应用合法写入后自动刷新基线，不会误报。",
+    "· 新增完全权限解除工作区沙箱：开启完全权限（Build / Goal）后，文件工具可读写工作区之外的任意绝对路径与 ../ 越界相对路径，run_command 的 cwd 可指向任意已存在目录。",
+    "· 完全权限下的工作区外写入照常生成可回滚检查点；系统提示词动态告知模型沙箱已解除。",
+    "· 安全边界保留：任意位置的 .chaos、kernel.lock.json 与不可变内核文件仍禁止写入；Mod 沙箱、内核级隐私保护、内核防篡改保护与强制保护模式继续生效。",
+    "· Ask / Plan 始终只读并强制沙箱；关闭完全权限或切换模式后立即恢复沙箱；顶栏与设置页明确显示沙箱状态。",
   ].join("\n");
   const mirrorArg = argValue("--mirror-base", "");
   const mirrors = mirrorArg

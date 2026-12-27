@@ -34,7 +34,9 @@ pub fn diff_stats(before: &str, after: &str) -> (i64, i64) {
 }
 
 /// Resolves a working directory argument (relative to the workspace or an
-/// absolute path inside it). Anything outside the workspace falls back to root.
+/// absolute path). In the default sandboxed mode anything outside the workspace
+/// falls back to root; with "完全权限" (v0.1.12) the workspace sandbox is lifted
+/// and any existing directory is accepted.
 pub fn resolve_cwd(root: &Path, raw: Option<&str>) -> PathBuf {
     let Some(raw) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
         return root.to_path_buf();
@@ -50,7 +52,12 @@ pub fn resolve_cwd(root: &Path, raw: Option<&str>) -> PathBuf {
         crate::security::paths::resolve_in_workspace(root, &rel).ok()
     };
     match candidate {
-        Some(p) if p.is_dir() && p.starts_with(root) => p,
+        Some(p)
+            if p.is_dir()
+                && (crate::security::paths::unrestricted() || p.starts_with(root)) =>
+        {
+            p
+        }
         _ => root.to_path_buf(),
     }
 }

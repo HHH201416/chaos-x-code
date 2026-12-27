@@ -9,10 +9,10 @@
   <link rel="icon" href="favicon.ico" sizes="any" />
   <link rel="icon" type="image/png" href="assets/logo.png" />
   <link rel="apple-touch-icon" href="assets/icon-1024.png" />
-  <meta property="og:title" content="Chaos X Code v0.1.11" />
+  <meta property="og:title" content="Chaos X Code v0.1.12" />
   <meta property="og:description" content="Windows 桌面 AI 编程工作台与本地编码 Agent：Diff 审批、终端审批、检查点回滚、Rust 后端密钥托管。" />
   <meta property="og:image" content="assets/icon-1024.png" />
-  <link rel="stylesheet" href="styles.css?v=0.1.11" />
+  <link rel="stylesheet" href="styles.css?v=0.1.12" />
 </head>
 <body>
 
@@ -21,7 +21,7 @@
     <a class="brand" href="#top">
       <img src="assets/logo.svg" alt="Chaos X Code logo" />
       <span>Chaos X Code</span>
-      <span class="ver" data-release="version">v0.1.11</span>
+      <span class="ver" data-release="version">v0.1.12</span>
     </a>
     <nav class="nav-links" aria-label="主导航">
       <a href="#features">能力</a>
@@ -39,7 +39,7 @@
     <!-- Hero -->
     <section class="hero" aria-labelledby="hero-title">
       <div>
-        <span class="eyebrow"><span class="dot"></span> v0.1.11 内核强制保护模式 · Windows x64 · 本地优先</span>
+        <span class="eyebrow"><span class="dot"></span> v0.1.12 完全权限 · 解除工作区沙箱 · Windows x64 · 本地优先</span>
         <h1 id="hero-title">把 AI 编程装进<br />你的 Windows 桌面</h1>
         <p class="lede">
           Chaos X Code 是一个<strong>桌面 AI 编程工作台 + 本地编码 Agent</strong>：选择工作区、下达指令，模型通过工具读取代码、提出修改；
@@ -72,7 +72,7 @@
         <div class="window-bar">
           <img src="assets/logo.svg" alt="" />
           <span class="title">Chaos X Code</span>
-          <span class="tag">v0.1.11 · 内核强制保护模式</span>
+          <span class="tag">v0.1.12 · 完全权限 · 解除工作区沙箱</span>
         </div>
         <div class="window-body">
           <div class="mock-col">
@@ -187,13 +187,13 @@
     <section id="download">
       <div class="section-head">
         <div class="kicker">Download</div>
-        <h2>下载 Chaos X Code <span class="mono" data-release="version" style="color:var(--accent-bright)">v0.1.11</span></h2>
+        <h2>下载 Chaos X Code <span class="mono" data-release="version" style="color:var(--accent-bright)">v0.1.12</span></h2>
         <p>Windows x64（Windows 10 1809+ / Windows 11）。安装包与绿色版二选一；开发者也可以通过 npm 一行命令获取。</p>
       </div>
       <div class="dl-grid">
         <div class="dl-card featured">
           <span class="badge">推荐 · 中文深色安装向导</span>
-          <h3>安装包 <span class="mono" style="font-size:12.5px;color:var(--text-sub)" data-release="setupName">ChaosXCode_Setup_v0.1.11.exe</span></h3>
+          <h3>安装包 <span class="mono" style="font-size:12.5px;color:var(--text-sub)" data-release="setupName">ChaosXCode_Setup_v0.1.12.exe</span></h3>
           <p class="sub">向导式安装，可选“完成后启动 Chaos X Code”与“打开 .chaos 配置目录”；支持静默安装 <code>/S</code>；卸载时可选保留 <code>.chaos</code> 数据。</p>
           <div class="size" data-release="setupSize">—</div>
           <a class="btn btn-primary" href="#" data-dl="setup">
@@ -343,6 +343,20 @@ chaos-x-code</pre>
         <h2>更新日志</h2>
       </div>
       <div>
+        <div class="log-item">
+          <div class="v">v0.1.12<small>完全权限 · 解除工作区沙箱</small></div>
+          <div>
+            <h4>完全权限（Full Access）不再受工作区沙箱限制 · 写保护边界全部保留</h4>
+            <ul>
+              <li><b>完全权限 = 免审批 + 解除工作区路径沙箱</b>：在设置 → 模式与安全开启「完全权限（Full Access）」，或切到 Build / Goal 并开启后，文件工具（<code>read_file</code> / <code>list_files</code> / <code>search_code</code> / <code>grep</code> / <code>glob</code> / <code>view_image</code> / <code>write_file</code> / <code>apply_patch</code> / <code>multi_edit</code> / <code>delete_file</code>）可读写工作区之外的任意绝对路径与 <code>../</code> 越界相对路径；<code>run_command</code> 的 <code>cwd</code> 可指向任意已存在的绝对目录。</li>
+              <li><b>完全权限下的写入同样可回滚</b>：工作区外文件的写入 / 修改 / 删除照常生成检查点（checkpoint），<code>rollback</code> 可将其恢复到修改前内容；系统提示词动态告知模型当前沙箱已解除与可用路径规则。</li>
+              <li><b>不可关闭的写保护与安全边界</b>：任意路径段中的 <code>.chaos</code> 目录、<code>kernel.lock.json</code> 与不可变内核文件（相对或绝对路径）仍拒绝写入；涉及 <code>.chaos</code> 或内核目录的命令仍被拒绝；Mod iframe 沙箱、内核级隐私保护、内核防篡改保护（锁定 <code>.chaos</code> 根目录）、内核强制保护模式（安装目录 / 数据目录巡检与全局锁定）全部保留。</li>
+              <li><b>Ask / Plan 始终只读且保留沙箱</b>：在 Ask / Plan 下无法开启完全权限；关闭完全权限或切换到 Ask / Plan 时立即恢复工作区沙箱。设置项 <code>workspaceRestriction</code> 按 <code>fullAccess</code> + 对话模式动态派生并持久化，启动 / 设置读写 / 每 3 秒看门狗与云同步拉取后都会重新校准全局开关。</li>
+              <li><b>界面提示</b>：顶栏模式按钮显示「完全权限 · 无沙箱」徽标；设置页「工作区沙箱限制」变为红色「已解除（完全权限）」并说明当前可访问范围与仍生效的保护。</li>
+              <li><b>发布配置</b>：更新清单 <code>latest.json</code>、安装包、绿色版 zip、官网与 CLI 发布配置同步升级至 v0.1.12；服务端已升级至 0.1.12 并同步上传安装包镜像。</li>
+            </ul>
+          </div>
+        </div>
         <div class="log-item">
           <div class="v">v0.1.11<small>内核强制保护模式</small></div>
           <div>
@@ -535,6 +549,6 @@ chaos-x-code</pre>
 </footer>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<script src="download.js?v=0.1.11"></script>
+<script src="download.js?v=0.1.12"></script>
 </body>
 </html>

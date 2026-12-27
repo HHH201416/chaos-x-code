@@ -12,6 +12,7 @@ pub fn settings_get(state: State<AppState>) -> Result<AppSettings, String> {
     let conn = lock(&state.conn);
     let s = db::get_settings(&conn);
     crate::security::privacy::set_enabled(s.kernel_privacy);
+    crate::security::paths::set_unrestricted(!s.workspace_restriction);
     Ok(s)
 }
 
@@ -44,8 +45,8 @@ pub fn settings_set(state: State<AppState>, args: SettingsSetArgs) -> Result<App
     // Mode determines the effective approval policy:
     // Ask / Plan are strictly read-only; Build / Goal require approval for writes
     // & commands unless the user explicitly enables "完全权限" (full access).
-    // Even in full access, the kernel file protection, workspace sandbox and
-    // mod self-modification boundaries cannot be disabled.
+    // v0.1.12: 完全权限同时解除工作区路径沙箱（workspace_restriction=false）；
+    // 内核文件保护、.chaos 写保护、Mod 自修改边界与隐私 / 防篡改保护仍不可关闭。
     s.approval_mode = match s.chat_mode.as_str() {
         "ask" | "plan" => {
             s.full_access = false;
@@ -59,7 +60,8 @@ pub fn settings_set(state: State<AppState>, args: SettingsSetArgs) -> Result<App
             }
         }
     };
-    s.workspace_restriction = true; // sandbox is always enforced
+    // v0.1.12：仅 Build / Goal + 完全权限时解除工作区沙箱；Ask / Plan 已强制 full_access=false。
+    s.workspace_restriction = !s.full_access;
     let mut wl: Vec<String> = Vec::new();
     for w in s.command_whitelist {
         let w = w.trim().to_string();
@@ -97,6 +99,7 @@ pub fn settings_set(state: State<AppState>, args: SettingsSetArgs) -> Result<App
             // 回滚，避免界面状态与真实锁定状态不一致。
             let _ = db::save_settings(&conn, &prev);
             crate::security::privacy::set_enabled(prev.kernel_privacy);
+            crate::security::paths::set_unrestricted(!prev.workspace_restriction);
             return Err(format!(
                 "{}：{}",
                 if s.kernel_anti_tamper { "开启内核防篡改保护失败" } else { "关闭内核防篡改保护失败" },
@@ -104,6 +107,8 @@ pub fn settings_set(state: State<AppState>, args: SettingsSetArgs) -> Result<App
             ));
         }
         crate::security::privacy::set_enabled(s.kernel_privacy);
+        // v0.1.12：完全权限解除 / 恢复工作区沙箱，全局开关与前端审批策略同步。
+        crate::security::paths::set_unrestricted(!s.workspace_restriction);
         audit::audit(
             &conn,
             &state.paths,
@@ -111,7 +116,7 @@ pub fn settings_set(state: State<AppState>, args: SettingsSetArgs) -> Result<App
             "settings.update",
             None,
             Some(&format!(
-                "mode={}/{} default={}/{} whitelist={} workbuddyConsent={} networkHealthCheck={} fullAccess={} selfModifyAutoApply={} kernelPrivacy={} kernelAntiTamper={}",
+                "mode={}/{} default={}/{} whitelist={} workbuddyConsent={} networkHealthCheck={} fullAccess={} workspaceRestriction={} selfModifyAutoApply={} kernelPrivacy={} kernelAntiTamper={}",
                 s.chat_mode,
                 s.approval_mode,
                 s.default_provider,
@@ -120,6 +125,7 @@ pub fn settings_set(state: State<AppState>, args: SettingsSetArgs) -> Result<App
                 s.workbuddy_consent,
                 s.network_health_check,
                 s.full_access,
+                s.workspace_restriction,
                 s.self_modify_auto_apply,
                 s.kernel_privacy,
                 s.kernel_anti_tamper

@@ -2025,13 +2025,19 @@ fn rollback_checkpoint(
     if let Some(reason) = paths::protected_write_reason(&cp.file_path) {
         return Err(reason.to_string());
     }
-    let target = paths::safe_join(root, &cp.file_path)?;
-    if target.exists() {
-        let canon = fs::canonicalize(&target).map_err(|e| format!("无法解析目标路径：{}", e))?;
-        if !canon.starts_with(root) {
-            return Err("路径越界：检查点目标位于工作区之外".into());
+    // v0.1.12：完全权限下检查点允许位于工作区之外（不再经过 safe_join 的相对路径限制）。
+    let target = if paths::unrestricted() {
+        paths::resolve_in_workspace(root, &cp.file_path)?
+    } else {
+        let t = paths::safe_join(root, &cp.file_path)?;
+        if t.exists() {
+            let canon = fs::canonicalize(&t).map_err(|e| format!("无法解析目标路径：{}", e))?;
+            if !canon.starts_with(root) {
+                return Err("路径越界：检查点目标位于工作区之外".into());
+            }
         }
-    }
+        t
+    };
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("创建目录失败：{}", e))?;
     }

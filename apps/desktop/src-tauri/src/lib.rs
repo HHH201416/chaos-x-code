@@ -49,6 +49,8 @@ pub fn run() {
                     crate::db::get_settings(&conn)
                 };
                 crate::security::privacy::set_enabled(s0.kernel_privacy);
+                // v0.1.12：完全权限解除工作区沙箱（仅在 Build / Goal + full_access 时）。
+                crate::security::paths::set_unrestricted(!s0.workspace_restriction);
                 if s0.kernel_anti_tamper {
                     let root = std::path::PathBuf::from(&st.paths.root);
                     let _ = crate::security::tamper::apply_lock(&root);
@@ -80,12 +82,13 @@ pub fn run() {
                         continue;
                     }
                     let _g = crate::security::tamper::guard();
-                    let (enabled, privacy) = {
+                    let (enabled, privacy, restricted) = {
                         let conn = crate::state::lock(&st.conn);
                         let s = crate::db::get_settings(&conn);
-                        (s.kernel_anti_tamper, s.kernel_privacy)
+                        (s.kernel_anti_tamper, s.kernel_privacy, s.workspace_restriction)
                     };
                     crate::security::privacy::set_enabled(privacy);
+                    crate::security::paths::set_unrestricted(!restricted);
                     if !enabled {
                         continue;
                     }

@@ -1,6 +1,6 @@
 {
   "name": "chaos-x-code-workspace",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "private": true,
   "description": "Chaos X Code - Windows desktop AI coding workbench and local coding agent",
   "license": "MIT",
@@ -16,6 +16,7 @@
     "installer:build": "node scripts/build-installer.mjs",
     "release:pack": "node scripts/pack-release.mjs",
     "kernel:lock": "node scripts/gen-kernel-lock.mjs",
+    "verify:lock": "node scripts/verify-kernel-lock.mjs",
     "release": "node scripts/build-installer.mjs && node scripts/pack-release.mjs",
     "website:serve": "npx --yes serve website -l 4174"
   }

@@ -1,6 +1,6 @@
 {
   "productName": "Chaos X Code",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "identifier": "com.chaosxcode.app",
   "build": {
     "beforeDevCommand": "npm run dev",

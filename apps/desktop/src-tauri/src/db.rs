@@ -623,17 +623,20 @@ pub fn get_settings(conn: &Connection) -> AppSettings {
     let chat_mode = get_setting(conn, "chatMode")
         .filter(|m| matches!(m.as_str(), "ask" | "build" | "plan" | "goal"))
         .unwrap_or(d.chat_mode);
+    let full_access = b("fullAccess", d.full_access);
+    // v0.1.12：完全权限在 Build / Goal 下解除工作区沙箱；Ask / Plan 始终保留沙箱。
+    let sandbox_lifted = full_access && matches!(chat_mode.as_str(), "build" | "goal");
     AppSettings {
         approval_mode: get_setting(conn, "approvalMode").unwrap_or(d.approval_mode),
         chat_mode,
         command_whitelist: whitelist,
-        workspace_restriction: true, // always enforced
+        workspace_restriction: !sandbox_lifted,
         default_provider: get_setting(conn, "defaultProvider").unwrap_or(d.default_provider),
         default_model: get_setting(conn, "defaultModel").unwrap_or(d.default_model),
         last_workspace_id: get_setting(conn, "lastWorkspaceId").filter(|s| !s.is_empty()),
         workbuddy_consent: b("workbuddyConsent", d.workbuddy_consent),
         network_health_check: b("networkHealthCheck", d.network_health_check),
-        full_access: b("fullAccess", d.full_access),
+        full_access,
         self_modify_auto_apply: b("selfModifyAutoApply", d.self_modify_auto_apply),
         kernel_privacy: b("kernelPrivacy", d.kernel_privacy),
         kernel_anti_tamper: b("kernelAntiTamper", d.kernel_anti_tamper),
@@ -644,7 +647,7 @@ pub fn save_settings(conn: &Connection, s: &AppSettings) -> Result<(), String> {
     set_setting(conn, "approvalMode", &s.approval_mode)?;
     set_setting(conn, "chatMode", &s.chat_mode)?;
     set_setting(conn, "commandWhitelist", &serde_json::to_string(&s.command_whitelist).unwrap_or_else(|_| "[]".into()))?;
-    set_setting(conn, "workspaceRestriction", "true")?;
+    set_setting(conn, "workspaceRestriction", if s.workspace_restriction { "true" } else { "false" })?;
     set_setting(conn, "defaultProvider", &s.default_provider)?;
     set_setting(conn, "defaultModel", &s.default_model)?;
     set_setting(conn, "lastWorkspaceId", s.last_workspace_id.as_deref().unwrap_or(""))?;

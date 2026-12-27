@@ -1,7 +1,21 @@
-//! Workspace sandboxing helpers: every path must stay inside the active workspace.
+//! Workspace sandboxing helpers: every path must stay inside the active workspace
+//! unless "完全权限（Full Access）" explicitly lifts the sandbox (v0.1.12).
 
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// v0.1.12 完全权限：解除工作区路径沙箱（仅 Build / Goal + full_access 时由设置同步开启）。
+/// 内核文件与 `.chaos` 写保护、Mod iframe 沙箱、隐私 / 防篡改保护不受此开关影响。
+static UNRESTRICTED: AtomicBool = AtomicBool::new(false);
+
+pub fn unrestricted() -> bool {
+    UNRESTRICTED.load(Ordering::Relaxed)
+}
+
+pub fn set_unrestricted(on: bool) {
+    UNRESTRICTED.store(on, Ordering::Relaxed);
+}
 
 pub const IGNORED_DIRS: &[&str] = &[
     "node_modules",
@@ -117,6 +131,21 @@ pub fn to_workspace_rel(root_canon: &Path, raw: &str) -> Result<String, String> 
     let looks_abs = s.starts_with('/')
         || (s.len() >= 2 && s.as_bytes()[1] == b':')
         || s.starts_with("//");
+    if unrestricted() {
+        // 完全权限：解除工作区沙箱。绝对路径保留为规范化后的绝对路径，
+        // 相对路径（含 .. 越界）原样归一化，由 resolve_in_workspace 基于工作区解析。
+        if looks_abs {
+            if let Some(norm) = logical_abs(&s) {
+                return Ok(norm);
+            }
+            return Ok(s);
+        }
+        let segs: Vec<&str> = s
+            .split('/')
+            .filter(|seg| !seg.is_empty() && *seg != ".")
+            .collect();
+        return Ok(segs.join("/"));
+    }
     if !looks_abs {
         let mut segs: Vec<&str> = Vec::new();
         for seg in s.split('/') {
@@ -156,12 +185,19 @@ pub fn protected_write_reason(rel: &str) -> Option<&'static str> {
     let clean = rel.trim().replace('\\', "/");
     let clean = clean.trim_start_matches("./");
     let lower = clean.to_ascii_lowercase();
-    if lower == ".chaos" || lower.starts_with(".chaos/") {
+    // 完全权限下可传入工作区外的绝对路径：任意路径段中的 .chaos 均受保护。
+    if lower == ".chaos"
+        || lower.starts_with(".chaos/")
+        || lower.split('/').any(|seg| seg == ".chaos")
+    {
         return Some(
             ".chaos 是受保护的应用配置目录，禁止通过 write_file / mkdir / shell 操作；Mod 文件请使用专用工具 create_mod_dir 与 write_mod（用户级目录 %USERPROFILE%\\.chaos\\mods）",
         );
     }
-    if lower == "kernel.lock.json" || lower == "apps/desktop/kernel.lock.json" {
+    if lower == "kernel.lock.json"
+        || lower == "apps/desktop/kernel.lock.json"
+        || lower.ends_with("/kernel.lock.json")
+    {
         return Some("内核哈希锁定清单 kernel.lock.json 受保护，不允许 Agent 或 Mod 修改");
     }
     const PROTECTED_FILES: &[&str] = &[
@@ -179,8 +215,12 @@ pub fn protected_write_reason(rel: &str) -> Option<&'static str> {
         "apps/desktop/src/kernel/",
         "apps/desktop/src-tauri/src/security/",
     ];
-    if PROTECTED_FILES.iter().any(|f| lower == *f)
-        || PROTECTED_PREFIXES.iter().any(|p| lower.starts_with(p))
+    if PROTECTED_FILES
+        .iter()
+        .any(|f| lower == *f || lower.ends_with(&format!("/{}", f)))
+        || PROTECTED_PREFIXES
+            .iter()
+            .any(|p| lower.starts_with(p) || lower.contains(&format!("/{}", p)))
     {
         return Some(
             "不可变内核文件受保护（主进程入口 / 安全扫描器 / 审批门 / 沙箱），Agent 与 Mod 均不能修改",
@@ -224,6 +264,9 @@ pub fn command_touches_protected(cmd: &str) -> Option<&'static str> {
 /// pointing outside the workspace). Absolute paths inside the workspace are
 /// accepted and converted to relative paths.
 pub fn resolve_in_workspace(root_canon: &Path, rel: &str) -> Result<PathBuf, String> {
+    if unrestricted() {
+        return resolve_unrestricted(root_canon, rel);
+    }
     let rel = to_workspace_rel(root_canon, rel)?;
     let normalized = rel.trim().replace('\\', "/");
     if normalized.starts_with('/') {
@@ -286,6 +329,55 @@ pub fn resolve_in_workspace(root_canon: &Path, rel: &str) -> Result<PathBuf, Str
                 }
             }
         }
+    }
+    Ok(target)
+}
+
+/// v0.1.12 完全权限：把工作区相对路径或任意绝对路径解析为绝对路径，不限制在
+/// 工作区内。路径的 `.chaos` / 内核文件写保护由 `protected_write_reason` 与
+/// `command_touches_protected` 独立负责。
+fn resolve_unrestricted(root_canon: &Path, raw: &str) -> Result<PathBuf, String> {
+    let s = raw.trim().trim_matches('"').replace('\\', "/");
+    if s.is_empty() {
+        return Ok(root_canon.to_path_buf());
+    }
+    let root_clean = strip_verbatim_path(root_canon);
+    let root_clean = root_clean.trim_end_matches('/');
+    let looks_abs =
+        s.starts_with('/') || s.starts_with("//") || (s.len() >= 2 && s.as_bytes()[1] == b':');
+    let joined = if looks_abs {
+        s
+    } else {
+        format!("{}/{}", root_clean, s)
+    };
+    let cleaned = logical_abs(&joined).unwrap_or(joined);
+    let target = PathBuf::from(cleaned);
+    if target.exists() {
+        if let Ok(canon) = fs::canonicalize(&target) {
+            return Ok(strip_verbatim(&canon));
+        }
+        return Ok(target);
+    }
+    // 目标尚不存在（新文件 / 新目录）：解析最近存在的祖先，再拼回缺失片段。
+    let mut missing: Vec<std::ffi::OsString> = Vec::new();
+    let mut probe = target.clone();
+    while !probe.exists() {
+        let Some(name) = probe.file_name() else { break };
+        missing.push(name.to_os_string());
+        let Some(parent) = probe.parent() else { break };
+        if parent == probe {
+            break;
+        }
+        probe = parent.to_path_buf();
+    }
+    if probe.exists() {
+        let mut base = fs::canonicalize(&probe)
+            .map(|p| strip_verbatim(&p))
+            .unwrap_or(probe);
+        for part in missing.into_iter().rev() {
+            base.push(part);
+        }
+        return Ok(base);
     }
     Ok(target)
 }
