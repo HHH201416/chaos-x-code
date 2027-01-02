@@ -14,6 +14,7 @@ export function SettingsModal() {
   const checkHealth = useApp((s) => s.checkHealth);
   const updateSettings = useApp((s) => s.updateSettings);
   const setActiveTab = useApp((s) => s.setActiveTab);
+  const openSettingsPage = useApp((s) => s.openSettingsPage);
 
   const [pid, setPid] = useState("deepseek");
   const [secret, setSecret] = useState("");
@@ -150,7 +151,7 @@ export function SettingsModal() {
                 className="btn btn-ghost btn-xs ml-auto flex-shrink-0 !text-[#93c5fd]"
                 onClick={() => {
                   setOpen(false);
-                  setActiveTab("settings");
+                  openSettingsPage("models");
                 }}
               >
                 修改
@@ -229,7 +230,7 @@ export function SettingsModal() {
             className="btn btn-ghost btn-sm"
             onClick={() => {
               setOpen(false);
-              setActiveTab("settings");
+              openSettingsPage("models");
             }}
           >
             <Settings2 size={14} />

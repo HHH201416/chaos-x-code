@@ -34,6 +34,7 @@ export function StatusBar() {
   const checkUpdate = useApp((s) => s.checkUpdate);
   const setUpdateModalOpen = useApp((s) => s.setUpdateModalOpen);
   const openWorkbenchTab = useApp((s) => s.openWorkbenchTab);
+  const openSettingsPage = useApp((s) => s.openSettingsPage);
   const mods = useMods((s) => s.mods);
   const loadedModIds = useMods((s) => s.loadedIds);
   const circuit = useMods((s) => s.circuit);
@@ -222,7 +223,7 @@ export function StatusBar() {
               ? `自修改已熔断（连续 ${circuit.consecutiveFailures} 次失败），点击前往 设置 → Mods 重置`
               : `运行时 Mods：${loadedModIds.join("、") || "无"}${circuit.consecutiveFailures > 0 ? ` · 自修改连续失败 ${circuit.consecutiveFailures}/${circuit.threshold}` : ""}`
           }
-          onClick={() => openWorkbenchTab("settings")}
+          onClick={() => openSettingsPage("mods")}
         >
           {circuit.frozen ? <ShieldAlert size={12.5} className="text-[#fca5a5]" /> : <Puzzle size={12.5} className={loadedModIds.length > 0 ? "text-[#86efac]" : "text-[var(--text-faint)]"} />}
           <span className={circuit.frozen ? "text-[10.5px] text-[#fca5a5]" : "text-[10.5px]"}>

@@ -155,10 +155,32 @@ fn note_from_row(row: &rusqlite::Row) -> rusqlite::Result<KnowledgeNote> {
 pub fn knowledge_list(state: State<AppState>) -> Result<Vec<KnowledgeNote>, String> {
     let conn = lock(&state.conn);
     let mut stmt = conn
-        .prepare("SELECT id, title, content, tags, created_at, updated_at FROM knowledge_notes ORDER BY updated_at DESC LIMIT 500")
+        .prepare("SELECT id, title, content, tags, created_at, updated_at FROM knowledge_notes ORDER BY updated_at DESC LIMIT 5000")
         .map_err(|e| e.to_string())?;
     let rows = stmt.query_map([], note_from_row).map_err(|e| e.to_string())?;
     rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+}
+
+fn normalize_tags(tags: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for raw in tags {
+        let t = raw.trim();
+        if t.is_empty() {
+            continue;
+        }
+        let t = if t.chars().count() > 32 {
+            t.chars().take(32).collect::<String>()
+        } else {
+            t.to_string()
+        };
+        if !out.iter().any(|x| x == &t) {
+            out.push(t);
+        }
+        if out.len() >= 20 {
+            break;
+        }
+    }
+    out
 }
 
 #[tauri::command]
@@ -169,6 +191,7 @@ pub fn knowledge_save(state: State<AppState>, args: KnowledgeSaveArgs) -> Result
     }
     let conn = lock(&state.conn);
     let now = db::now_iso();
+    let normalized_tags = args.tags.map(|t| normalize_tags(&t));
     let id = match args.id.filter(|s| !s.trim().is_empty()) {
         Some(id) => {
             let exists: Option<String> = conn
@@ -177,11 +200,24 @@ pub fn knowledge_save(state: State<AppState>, args: KnowledgeSaveArgs) -> Result
                 .map_err(|e| e.to_string())?;
             match exists {
                 Some(_) => {
-                    conn.execute(
-                        "UPDATE knowledge_notes SET title = ?1, content = ?2, updated_at = ?3 WHERE id = ?4",
-                        params![audit::truncate_chars(title, 160), audit::truncate_chars(&args.content, 100_000), now, id],
-                    )
-                    .map_err(|e| format!("保存知识条目失败：{}", e))?;
+                    // v0.1.13：更新已有条目时一并持久化标签，保证知识库修改可随云同步上传。
+                    match normalized_tags {
+                        Some(tags) => {
+                            let tags_json = serde_json::to_string(&tags).unwrap_or_else(|_| "[]".into());
+                            conn.execute(
+                                "UPDATE knowledge_notes SET title = ?1, content = ?2, tags = ?3, updated_at = ?4 WHERE id = ?5",
+                                params![audit::truncate_chars(title, 160), audit::truncate_chars(&args.content, 100_000), tags_json, now, id],
+                            )
+                            .map_err(|e| format!("保存知识条目失败：{}", e))?;
+                        }
+                        None => {
+                            conn.execute(
+                                "UPDATE knowledge_notes SET title = ?1, content = ?2, updated_at = ?3 WHERE id = ?4",
+                                params![audit::truncate_chars(title, 160), audit::truncate_chars(&args.content, 100_000), now, id],
+                            )
+                            .map_err(|e| format!("保存知识条目失败：{}", e))?;
+                        }
+                    }
                     id
                 }
                 None => return Err("知识条目不存在".into()),
@@ -189,7 +225,7 @@ pub fn knowledge_save(state: State<AppState>, args: KnowledgeSaveArgs) -> Result
         }
         None => {
             let id = uuid::Uuid::new_v4().to_string();
-            let tags = serde_json::to_string(&args.tags.unwrap_or_default()).unwrap_or_else(|_| "[]".into());
+            let tags = serde_json::to_string(&normalized_tags.unwrap_or_default()).unwrap_or_else(|_| "[]".into());
             conn.execute(
                 "INSERT INTO knowledge_notes (id, title, content, tags, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
                 params![id, audit::truncate_chars(title, 160), audit::truncate_chars(&args.content, 100_000), tags, now],
@@ -332,5 +368,22 @@ mod tests {
         assert_eq!(normalize_priority(" high "), "high");
         assert_eq!(normalize_priority("low"), "low");
         assert_eq!(normalize_priority("weird"), "medium");
+    }
+
+    #[test]
+    fn knowledge_tags_are_trimmed_and_deduped() {
+        let got = normalize_tags(&[
+            " 规范 ".into(),
+            "".into(),
+            "同步".into(),
+            "规范".into(),
+            "x".repeat(40),
+        ]);
+        assert_eq!(got.len(), 3);
+        assert_eq!(got[0], "规范");
+        assert_eq!(got[1], "同步");
+        assert_eq!(got[2].chars().count(), 32);
+        let many: Vec<String> = (0..25).map(|i| format!("tag-{i}")).collect();
+        assert_eq!(normalize_tags(&many).len(), 20);
     }
 }

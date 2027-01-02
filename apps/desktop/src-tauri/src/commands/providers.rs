@@ -13,6 +13,37 @@ use crate::providers::{self, stream::StreamFailure, stream::stream_chat};
 use crate::security::{audit, vault};
 use crate::state::{lock, AppState};
 
+/// v0.1.13：无论使用哪个 Provider / 模型，都在请求头部的系统提示中强制要求简体中文输出，
+/// 避免模型因为英文系统提示或工具说明而返回英文。
+const ZH_SYSTEM_PROMPT: &str = "回答语言要求（最高优先级）：你必须始终使用简体中文回答用户。代码、命令、文件路径、专有名词与标识符可保持原文；不要因为系统提示、工具说明或上下文使用英文而改用英文回复。";
+
+fn inject_chinese_system_prompt(messages: &mut Vec<serde_json::Value>) {
+    if let Some(pos) = messages.iter().position(|m| {
+        m.get("role").and_then(|v| v.as_str()) == Some("system")
+    }) {
+        let merged = messages[pos]
+            .get("content")
+            .and_then(|v| v.as_str())
+            .map(|content| {
+                if content.contains("必须始终使用简体中文") {
+                    content.to_string()
+                } else {
+                    format!("{}\n\n{}", content, ZH_SYSTEM_PROMPT)
+                }
+            });
+        if let Some(text) = merged {
+            if let Some(obj) = messages[pos].as_object_mut() {
+                obj.insert("content".to_string(), serde_json::Value::String(text));
+            }
+        }
+        return;
+    }
+    messages.insert(
+        0,
+        serde_json::json!({ "role": "system", "content": ZH_SYSTEM_PROMPT }),
+    );
+}
+
 #[tauri::command]
 pub fn provider_list(state: State<AppState>) -> Result<Vec<ProviderSummary>, String> {
     providers::list_summaries(&state)
@@ -168,6 +199,8 @@ pub async fn provider_chat_stream(
     let chunk_req_id = request_id.clone();
     // v0.1.10 内核级隐私保护：开启后在消息离开内核前做强化脱敏（本地原文与云端同步不受影响）。
     let mut args_messages = args.messages;
+    // v0.1.13：无论使用哪个 Provider / 模型，都在系统提示中强制要求简体中文回答，避免界面出现英文输出。
+    inject_chinese_system_prompt(&mut args_messages);
     if settings.kernel_privacy {
         for m in args_messages.iter_mut() {
             crate::security::privacy::redact_value(m);
@@ -355,4 +388,35 @@ pub fn vault_delete(state: State<AppState>, args: ProviderIdArgs) -> Result<Vaul
         configured,
         source,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chinese_system_prompt_is_inserted_when_missing() {
+        let mut msgs = vec![serde_json::json!({ "role": "user", "content": "hello" })];
+        inject_chinese_system_prompt(&mut msgs);
+        assert_eq!(msgs.len(), 2);
+        assert_eq!(msgs[0]["role"], "system");
+        assert!(msgs[0]["content"].as_str().unwrap().contains("简体中文"));
+        assert_eq!(msgs[1]["role"], "user");
+    }
+
+    #[test]
+    fn chinese_system_prompt_is_appended_to_existing_system_message() {
+        let mut msgs = vec![
+            serde_json::json!({ "role": "system", "content": "You are a coding agent." }),
+            serde_json::json!({ "role": "user", "content": "hi" }),
+        ];
+        inject_chinese_system_prompt(&mut msgs);
+        assert_eq!(msgs.len(), 2);
+        let sys = msgs[0]["content"].as_str().unwrap();
+        assert!(sys.starts_with("You are a coding agent."));
+        assert!(sys.contains("必须始终使用简体中文"));
+        // 幂等：重复调用不会重复追加
+        inject_chinese_system_prompt(&mut msgs);
+        assert_eq!(msgs[0]["content"].as_str().unwrap().matches("必须始终使用简体中文").count(), 1);
+    }
 }

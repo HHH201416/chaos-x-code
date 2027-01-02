@@ -30,7 +30,7 @@ const COLLECTION_LABELS: Record<string, string> = {
   todos: "待办",
   plans: "计划",
   tasks: "任务",
-  knowledge_notes: "知识笔记",
+  knowledge_notes: "知识库",
   automations: "自动化",
   settings: "设置",
   provider_metadata: "服务商元数据",
@@ -45,8 +45,8 @@ const COUNT_ITEMS: [string, string][] = [
   ["todos", "待办"],
   ["plans", "计划"],
   ["tasks", "任务"],
-  ["knowledge_notes", "知识笔记"],
-  ["automations", "自动化"],
+  ["knowledge_notes", "知识库"],
+  ["automations", "自动化任务"],
   ["settings", "设置"],
   ["provider_metadata", "服务商"],
   ["checkpoints", "检查点"],
@@ -473,7 +473,7 @@ export function AccountModal() {
                     <div className="rounded-[9px] border border-[rgba(252,165,165,0.28)] bg-[rgba(127,29,29,0.14)] p-2.5">
                       <div className="text-[11px] font-semibold text-[#fecaca]">确认删除云端账号？</div>
                       <div className="mt-1 text-[10.5px] leading-relaxed text-[var(--text-sub)]">
-                        云端所有同步数据（工作区、会话、消息、工具调用、待办、计划、任务、知识笔记、自动化、设置等）将被永久清除，账号无法再次登录；这是唯一会删除云端数据的操作，退出登录不会删除。本机数据保留，但会清除本地同步账本。请输入当前密码确认：
+                        云端所有同步数据（工作区、会话、消息、工具调用、待办、计划、任务、知识库、自动化任务、设置等）将被永久清除，账号无法再次登录；这是唯一会删除云端数据的操作，退出登录不会删除。本机数据保留，但会清除本地同步账本。请输入当前密码确认：
                       </div>
                       <div className="mt-2 flex items-center gap-2">
                         <input
@@ -571,7 +571,7 @@ export function AccountModal() {
                 {authMode === "register" ? "注册并登录" : "登录"}
               </button>
               <div className="sys-note leading-relaxed">
-                登录后<strong className="text-[var(--text-main)]">无需任何点击</strong>，自动把云端保存的全部对话与应用数据（工作区、会话、消息、工具调用、待办、计划、任务、知识笔记、自动化、全部设置）拉回本机并打开最近的工作区与会话 ——
+                登录后<strong className="text-[var(--text-main)]">无需任何点击</strong>，自动把云端保存的全部对话与应用数据（工作区、会话、消息、工具调用、待办、计划、任务、知识库、自动化任务、全部设置）拉回本机并打开最近的工作区与会话 ——
                 即使刚删除 <span className="mono">.chaos</span> 或换了新电脑，登录同一账号即可完整恢复。退出登录不会删除云端账号与数据。登录令牌仅在
                 <span className="mono"> %USERPROFILE%\.chaos\cloud\ </span>中以 AES-256-GCM 加密保存，不写入日志与 Git。
               </div>
@@ -591,7 +591,7 @@ export function AccountModal() {
               </div>
               <div className="flex items-start gap-1.5">
                 <Check size={12} className="mt-[3px] flex-shrink-0 text-[#86efac]" />
-                同步：待办 / 计划 / 任务 / 知识笔记 / 自动化
+                同步：待办 / 计划 / 任务 / 知识库 / 自动化任务
               </div>
               <div className="flex items-start gap-1.5">
                 <Check size={12} className="mt-[3px] flex-shrink-0 text-[#86efac]" />

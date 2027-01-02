@@ -52,10 +52,10 @@ const SUGGESTIONS = [
 ];
 
 const MODE_META: Record<string, { label: string; hint: string }> = {
-  ask: { label: "Ask", hint: "只读问答 · 不修改文件" },
-  build: { label: "Build", hint: "可调用工具 · 写入与命令需审批" },
-  plan: { label: "Plan", hint: "先给计划 · 不直接改文件" },
-  goal: { label: "Goal", hint: "自主多步执行 · 关键操作需审批" },
+  ask: { label: "问答", hint: "只读问答 · 不修改文件" },
+  build: { label: "构建", hint: "可调用工具 · 写入与命令需审批" },
+  plan: { label: "规划", hint: "先给计划 · 不直接改文件" },
+  goal: { label: "目标", hint: "自主多步执行 · 关键操作需审批" },
 };
 
 function MessageActions({ text, onRetry, showRetry }: { text: string; onRetry?: () => void; showRetry?: boolean }) {
@@ -420,11 +420,11 @@ export function ChatPanel() {
   const placeholder = running
     ? "当前会话正在运行，可切换到其他会话继续提问，或点击停止…"
     : settings.chatMode === "ask"
-      ? "Ask：提出只读问题，Agent 只分析不改文件…"
+      ? "问答模式：提出只读问题，Agent 只分析不改文件…"
       : settings.chatMode === "plan"
-        ? "Plan：描述目标，Agent 先给出分步实施计划…"
+        ? "规划模式：描述目标，Agent 先给出分步实施计划…"
         : settings.chatMode === "goal"
-          ? "Goal：描述目标，Agent 将自主多步执行并在关键操作前请求审批…"
+          ? "目标模式：描述目标，Agent 将自主多步执行并在关键操作前请求审批…"
           : "描述你要完成的任务，例如：给登录接口加上失败重试并补充单元测试";
 
   return (

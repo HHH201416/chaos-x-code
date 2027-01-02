@@ -24,6 +24,7 @@ export function ProviderSelector() {
   const selectedModel = useApp((s) => s.selectedModel);
   const selectModel = useApp((s) => s.selectModel);
   const setActiveTab = useApp((s) => s.setActiveTab);
+  const openSettingsPage = useApp((s) => s.openSettingsPage);
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -75,7 +76,7 @@ export function ProviderSelector() {
               className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-[var(--text-sub)] transition-colors hover:bg-white/[0.06] hover:text-white"
               onClick={() => {
                 setOpen(false);
-                setActiveTab("settings");
+                openSettingsPage("models");
               }}
             >
               <Settings2 size={12} />

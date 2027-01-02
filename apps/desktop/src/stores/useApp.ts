@@ -146,6 +146,9 @@ interface AppState {
   // settings / ui
   settings: AppSettings;
   settingsModalOpen: boolean;
+  /** v0.1.13：WorkBuddy 风格独立设置页（不再作为右侧工作台页签）。 */
+  settingsPageOpen: boolean;
+  settingsSection: string;
   draft: string;
   toasts: Toast[];
   tokens: { prompt: number; completion: number; context: number };
@@ -191,6 +194,9 @@ interface AppState {
   clearVaultKey: (providerId: string) => Promise<void>;
   checkHealth: (providerId?: string) => Promise<void>;
   setSettingsModal: (open: boolean) => void;
+  setSettingsPageOpen: (open: boolean) => void;
+  setSettingsSection: (section: string) => void;
+  openSettingsPage: (section?: string) => void;
 
   selectWorkspace: () => Promise<void>;
   openWorkspacePath: (path: string, silent?: boolean) => Promise<boolean>;
@@ -913,7 +919,7 @@ export const useApp = create<AppState>((set, get) => {
   return {
     ready: false,
     previewMode: !api.isDesktop,
-    appVersion: "0.1.12",
+    appVersion: "0.1.13",
     chaosPaths: null,
 
     providers: [],
@@ -952,6 +958,8 @@ export const useApp = create<AppState>((set, get) => {
 
     settings: defaultSettings,
     settingsModalOpen: false,
+    settingsPageOpen: false,
+    settingsSection: "general",
     draft: "",
     toasts: [],
     tokens: { prompt: 0, completion: 0, context: 0 },
@@ -1042,7 +1050,7 @@ export const useApp = create<AppState>((set, get) => {
           }
         }
         const model = prov ? (prov.models.some((m) => m.id === settings.defaultModel) ? settings.defaultModel : prov.defaultModel || prov.models[0]?.id || "") : "";
-        const info = await api.appInfo().catch(() => ({ version: "0.1.12", platform: "windows-x64", chaosRoot: paths.root }));
+        const info = await api.appInfo().catch(() => ({ version: "0.1.13", platform: "windows-x64", chaosRoot: paths.root }));
 
         set({
           chaosPaths: paths,
@@ -1061,7 +1069,7 @@ export const useApp = create<AppState>((set, get) => {
           automations,
           account,
           syncState,
-          appVersion: info.version || "0.1.12",
+          appVersion: info.version || "0.1.13",
           ready: true,
         });
 
@@ -1235,6 +1243,9 @@ export const useApp = create<AppState>((set, get) => {
       }
     },
     setSettingsModal: (open) => set({ settingsModalOpen: open }),
+    setSettingsPageOpen: (open) => set({ settingsPageOpen: open }),
+    setSettingsSection: (section) => set({ settingsSection: section }),
+    openSettingsPage: (section) => set({ settingsPageOpen: true, settingsSection: section || get().settingsSection || "general" }),
 
     selectWorkspace: async () => {
       const path = await api.pickWorkspaceDirectory();
@@ -1481,7 +1492,14 @@ export const useApp = create<AppState>((set, get) => {
       }
     },
 
-    setActiveTab: (tab) => set({ activeTab: tab }),
+    setActiveTab: (tab) => {
+      // v0.1.13：设置改为独立页面，不再占用右侧工作台页签。
+      if (tab === "settings") {
+        set({ settingsPageOpen: true });
+        return;
+      }
+      set({ activeTab: tab });
+    },
     showApprovalDiff: (approvalId) => {
       const a = get().approvals.find((x) => x.id === approvalId);
       if (!a) return;
@@ -2080,6 +2098,10 @@ export const useApp = create<AppState>((set, get) => {
     closeResource: () => set({ resourceOpen: false }),
     setAccountModalOpen: (open) => set({ accountModalOpen: open }),
     openWorkbenchTab: (tab) => {
+      if (tab === "settings") {
+        set({ settingsPageOpen: true });
+        return;
+      }
       set({ activeTab: tab, workbenchCollapsed: false });
       writeFlag("chaos.ui.workbenchCollapsed", false);
     },

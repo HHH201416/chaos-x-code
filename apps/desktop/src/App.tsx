@@ -8,6 +8,8 @@ import { TopBar } from "./components/TopBar";
 import { LeftSidebar } from "./components/LeftSidebar";
 import { ChatPanel } from "./components/ChatPanel";
 import { WorkbenchPanel } from "./components/WorkbenchPanel";
+import { WorkBuddyHome } from "./components/WorkBuddyHome";
+import { SettingsPanel } from "./components/SettingsPanel";
 import { StatusBar } from "./components/StatusBar";
 import { SettingsModal } from "./components/SettingsModal";
 import { UpdateModal } from "./components/UpdateModal";
@@ -16,6 +18,7 @@ import { ResourceCenter } from "./components/ResourceCenter";
 import { AccountModal } from "./components/AccountModal";
 import { Toasts } from "./components/Toasts";
 import { LogoMark } from "./components/Logo";
+import { applyPrefs, loadPrefs } from "./services/prefs";
 
 function BootScreen({ label = "正在加载工作台与本地数据…" }: { label?: string }) {
   return (
@@ -172,12 +175,16 @@ function ForceLockedScreen() {
 export default function App() {
   const ready = useApp((s) => s.ready);
   const init = useApp((s) => s.init);
+  const activeThreadId = useApp((s) => s.activeThreadId);
+  const settingsPageOpen = useApp((s) => s.settingsPageOpen);
   const kernel = useMods((s) => s.kernel);
   const kernelChecked = useMods((s) => s.kernelChecked);
   const forceLock = useMods((s) => s.forceLock);
 
   useEffect(() => {
     void init();
+    // v0.1.13：恢复本机界面偏好（字号、链接打开方式、代理模式等）。
+    applyPrefs(loadPrefs());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -219,11 +226,23 @@ export default function App() {
   return (
     <div className="app-shell">
       <TopBar />
-      <div className="app-body">
-        <LeftSidebar />
-        <ChatPanel />
-        <WorkbenchPanel />
-      </div>
+      {settingsPageOpen ? (
+        <div className="app-body app-body-settings">
+          <SettingsPanel />
+        </div>
+      ) : (
+        <div className="app-body">
+          <LeftSidebar />
+          {activeThreadId ? (
+            <>
+              <ChatPanel />
+              <WorkbenchPanel />
+            </>
+          ) : (
+            <WorkBuddyHome />
+          )}
+        </div>
+      )}
       <StatusBar />
       <SettingsModal />
       <UpdateModal />

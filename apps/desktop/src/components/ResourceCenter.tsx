@@ -233,7 +233,7 @@ function PluginsView() {
     { name: "Git 审查与回滚", desc: "git status / git diff 审查改动，检查点一键回滚。" },
     { name: "待办与任务看板", desc: "待办管理、Agent 运行任务看板，关联会话与工作区。" },
     { name: "知识库与自动化", desc: "沉淀项目知识，按间隔自动发起会话执行固定指令。" },
-    { name: "账号与云同步", desc: "同步 projects / threads / messages / todos / settings，排除密钥与代码。" },
+    { name: "账号与云同步", desc: "同步 12 类应用数据（含待办 / 知识库 / 自动化任务），排除密钥与代码。" },
   ];
   return (
     <div className="scroll min-h-0 flex-1 space-y-4 overflow-y-auto p-4">

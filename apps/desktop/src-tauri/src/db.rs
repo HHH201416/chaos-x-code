@@ -537,6 +537,119 @@ BEGIN
 END;
 "#;
 
+/// v0.1.13：把升级前已存在、但尚未进入同步账本的用户数据补登记到 outbox。
+/// 旧版本（v0.1.9 之前）没有为知识库 / 待办 / 自动化 / 计划 / 任务 / 工具调用创建同步触发器，
+/// 这些历史数据不会自动推送。这里按集合幂等回填：只处理既不在 outbox、也不在
+/// sync_revisions 中的本地行，避免重复推送或覆盖云端已有对象；settings / providers
+/// 不参与回填，防止新设备默认种子覆盖云端设置。
+const BACKFILL_SYNC_SQL: &str = r#"
+INSERT INTO sync_outbox (collection, object_id, op, payload_json, base_revision, updated_at, created_at)
+SELECT 'projects', p.id, 'upsert',
+  json_object('id', p.id, 'name', p.name, 'path', p.path, 'createdAt', p.created_at, 'lastOpenedAt', p.last_opened_at),
+  (SELECT revision FROM sync_revisions r WHERE r.collection = 'projects' AND r.object_id = p.id),
+  strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+FROM projects p
+WHERE NOT EXISTS (SELECT 1 FROM sync_outbox o WHERE o.collection = 'projects' AND o.object_id = p.id)
+  AND NOT EXISTS (SELECT 1 FROM sync_revisions r WHERE r.collection = 'projects' AND r.object_id = p.id);
+
+INSERT INTO sync_outbox (collection, object_id, op, payload_json, base_revision, updated_at, created_at)
+SELECT 'threads', t.id, 'upsert',
+  json_object('id', t.id, 'projectId', t.project_id, 'title', t.title, 'providerId', t.provider_id, 'model', t.model, 'status', t.status, 'createdAt', t.created_at, 'updatedAt', t.updated_at),
+  (SELECT revision FROM sync_revisions r WHERE r.collection = 'threads' AND r.object_id = t.id),
+  strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+FROM threads t
+WHERE NOT EXISTS (SELECT 1 FROM sync_outbox o WHERE o.collection = 'threads' AND o.object_id = t.id)
+  AND NOT EXISTS (SELECT 1 FROM sync_revisions r WHERE r.collection = 'threads' AND r.object_id = t.id);
+
+INSERT INTO sync_outbox (collection, object_id, op, payload_json, base_revision, updated_at, created_at)
+SELECT 'messages', m.id, 'upsert',
+  json_object('id', m.id, 'threadId', m.thread_id, 'role', m.role, 'content', m.content, 'reasoning', m.reasoning,
+    'toolCalls', CASE WHEN m.tool_calls IS NULL OR m.tool_calls = '' THEN NULL WHEN json_valid(m.tool_calls) THEN json(m.tool_calls) ELSE NULL END,
+    'toolCallId', m.tool_call_id, 'reasoningMs', m.reasoning_ms, 'createdAt', m.created_at),
+  (SELECT revision FROM sync_revisions r WHERE r.collection = 'messages' AND r.object_id = m.id),
+  strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+FROM messages m
+WHERE NOT EXISTS (SELECT 1 FROM sync_outbox o WHERE o.collection = 'messages' AND o.object_id = m.id)
+  AND NOT EXISTS (SELECT 1 FROM sync_revisions r WHERE r.collection = 'messages' AND r.object_id = m.id);
+
+INSERT INTO sync_outbox (collection, object_id, op, payload_json, base_revision, updated_at, created_at)
+SELECT 'tool_calls', c.id, 'upsert',
+  json_object('id', c.id, 'threadId', c.thread_id, 'name', c.name, 'arguments', c.arguments, 'status', c.status,
+    'result', c.result, 'error', c.error, 'approvalId', c.approval_id, 'checkpointId', c.checkpoint_id,
+    'createdAt', c.created_at, 'finishedAt', c.finished_at),
+  (SELECT revision FROM sync_revisions r WHERE r.collection = 'tool_calls' AND r.object_id = c.id),
+  strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+FROM tool_calls c
+WHERE NOT EXISTS (SELECT 1 FROM sync_outbox o WHERE o.collection = 'tool_calls' AND o.object_id = c.id)
+  AND NOT EXISTS (SELECT 1 FROM sync_revisions r WHERE r.collection = 'tool_calls' AND r.object_id = c.id);
+
+INSERT INTO sync_outbox (collection, object_id, op, payload_json, base_revision, updated_at, created_at)
+SELECT 'todos', d.id, 'upsert',
+  json_object('id', d.id, 'title', d.title, 'notes', d.notes, 'priority', d.priority, 'dueAt', d.due_at,
+    'completed', CASE WHEN d.completed != 0 THEN json('true') ELSE json('false') END,
+    'threadId', d.thread_id, 'projectId', d.project_id, 'createdAt', d.created_at, 'updatedAt', d.updated_at),
+  (SELECT revision FROM sync_revisions r WHERE r.collection = 'todos' AND r.object_id = d.id),
+  strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+FROM todos d
+WHERE NOT EXISTS (SELECT 1 FROM sync_outbox o WHERE o.collection = 'todos' AND o.object_id = d.id)
+  AND NOT EXISTS (SELECT 1 FROM sync_revisions r WHERE r.collection = 'todos' AND r.object_id = d.id);
+
+INSERT INTO sync_outbox (collection, object_id, op, payload_json, base_revision, updated_at, created_at)
+SELECT 'plans', pl.thread_id, 'upsert',
+  json_object('threadId', pl.thread_id, 'stepsJson', pl.steps_json, 'updatedAt', pl.updated_at),
+  (SELECT revision FROM sync_revisions r WHERE r.collection = 'plans' AND r.object_id = pl.thread_id),
+  strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+FROM plans pl
+WHERE NOT EXISTS (SELECT 1 FROM sync_outbox o WHERE o.collection = 'plans' AND o.object_id = pl.thread_id)
+  AND NOT EXISTS (SELECT 1 FROM sync_revisions r WHERE r.collection = 'plans' AND r.object_id = pl.thread_id);
+
+INSERT INTO sync_outbox (collection, object_id, op, payload_json, base_revision, updated_at, created_at)
+SELECT 'tasks', k.id, 'upsert',
+  json_object('id', k.id, 'threadId', k.thread_id, 'title', k.title, 'status', k.status, 'createdAt', k.created_at, 'updatedAt', k.updated_at),
+  (SELECT revision FROM sync_revisions r WHERE r.collection = 'tasks' AND r.object_id = k.id),
+  strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+FROM tasks k
+WHERE NOT EXISTS (SELECT 1 FROM sync_outbox o WHERE o.collection = 'tasks' AND o.object_id = k.id)
+  AND NOT EXISTS (SELECT 1 FROM sync_revisions r WHERE r.collection = 'tasks' AND r.object_id = k.id);
+
+INSERT INTO sync_outbox (collection, object_id, op, payload_json, base_revision, updated_at, created_at)
+SELECT 'knowledge_notes', n.id, 'upsert',
+  json_object('id', n.id, 'title', n.title, 'content', n.content, 'tags', n.tags, 'createdAt', n.created_at, 'updatedAt', n.updated_at),
+  (SELECT revision FROM sync_revisions r WHERE r.collection = 'knowledge_notes' AND r.object_id = n.id),
+  strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+FROM knowledge_notes n
+WHERE NOT EXISTS (SELECT 1 FROM sync_outbox o WHERE o.collection = 'knowledge_notes' AND o.object_id = n.id)
+  AND NOT EXISTS (SELECT 1 FROM sync_revisions r WHERE r.collection = 'knowledge_notes' AND r.object_id = n.id);
+
+INSERT INTO sync_outbox (collection, object_id, op, payload_json, base_revision, updated_at, created_at)
+SELECT 'automations', a.id, 'upsert',
+  json_object('id', a.id, 'name', a.name, 'prompt', a.prompt, 'intervalMinutes', a.interval_minutes,
+    'enabled', CASE WHEN a.enabled != 0 THEN json('true') ELSE json('false') END,
+    'lastRunAt', a.last_run_at, 'createdAt', a.created_at, 'updatedAt', a.updated_at),
+  (SELECT revision FROM sync_revisions r WHERE r.collection = 'automations' AND r.object_id = a.id),
+  strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+FROM automations a
+WHERE NOT EXISTS (SELECT 1 FROM sync_outbox o WHERE o.collection = 'automations' AND o.object_id = a.id)
+  AND NOT EXISTS (SELECT 1 FROM sync_revisions r WHERE r.collection = 'automations' AND r.object_id = a.id);
+
+INSERT INTO sync_outbox (collection, object_id, op, payload_json, base_revision, updated_at, created_at)
+SELECT 'checkpoints', cp.id, 'upsert',
+  json_object('id', cp.id, 'threadId', cp.thread_id, 'filePath', cp.file_path, 'tool', cp.tool,
+    'additions', cp.additions, 'deletions', cp.deletions, 'createdAt', cp.created_at,
+    'restored', CASE WHEN cp.restored != 0 THEN json('true') ELSE json('false') END),
+  (SELECT revision FROM sync_revisions r WHERE r.collection = 'checkpoints' AND r.object_id = cp.id),
+  strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+FROM checkpoints cp
+WHERE NOT EXISTS (SELECT 1 FROM sync_outbox o WHERE o.collection = 'checkpoints' AND o.object_id = cp.id)
+  AND NOT EXISTS (SELECT 1 FROM sync_revisions r WHERE r.collection = 'checkpoints' AND r.object_id = cp.id);
+"#;
+
+pub fn backfill_sync_outbox(conn: &Connection) -> Result<(), String> {
+    conn.execute_batch(BACKFILL_SYNC_SQL)
+        .map_err(|e| format!("回填历史数据同步队列失败：{}", e))?;
+    Ok(())
+}
+
 pub fn open_db(path: &Path) -> Result<Connection, String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("创建数据库目录失败：{}", e))?;
@@ -555,6 +668,8 @@ pub fn open_db(path: &Path) -> Result<Connection, String> {
     let reset = conn.execute("UPDATE sync_apply_guard SET applying = 0 WHERE id = 1", []);
     seed_result?;
     reset.map_err(|e| e.to_string())?;
+    // v0.1.13：老版本升级后把尚未登记的用户数据（知识库 / 待办 / 自动化等）幂等补入同步队列。
+    backfill_sync_outbox(&conn)?;
     Ok(conn)
 }
 

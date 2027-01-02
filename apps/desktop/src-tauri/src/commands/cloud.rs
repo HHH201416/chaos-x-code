@@ -3282,4 +3282,92 @@ mod tests {
         let _ = login_account(&cloud_a, &login_args).await.expect_err("已注销账号不能登录");
         let _ = fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn legacy_local_rows_are_backfilled_into_outbox() {
+        let dir = temp_dir("backfill");
+        let conn = open_temp_db(&dir);
+        assert_eq!(pending_outbox_count(&conn).unwrap(), 0);
+
+        // 模拟 v0.1.9 之前创建的本地数据：当时没有对应同步触发器，因此行存在但 outbox 为空。
+        conn.execute("UPDATE sync_apply_guard SET applying = 1 WHERE id = 1", []).unwrap();
+        conn.execute(
+            "INSERT INTO todos (id, title, notes, priority, due_at, completed, thread_id, project_id, created_at, updated_at)
+             VALUES ('legacy-todo','升级前待办','备注','high','2026-02-01T00:00:00Z',0,'t-legacy','p-legacy','2026-01-01T00:00:00Z','2026-01-02T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO knowledge_notes (id, title, content, tags, created_at, updated_at)
+             VALUES ('legacy-note','升级前知识库','历史沉淀内容','[\"规范\",\"同步\"]','2026-01-01T00:00:00Z','2026-01-02T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO automations (id, name, prompt, interval_minutes, enabled, last_run_at, created_at, updated_at)
+             VALUES ('legacy-auto','升级前自动化','每天汇总待办',60,1,NULL,'2026-01-01T00:00:00Z','2026-01-02T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        conn.execute("UPDATE sync_apply_guard SET applying = 0 WHERE id = 1", []).unwrap();
+        assert_eq!(pending_outbox_count(&conn).unwrap(), 0, "回填保护期间不应产生 outbox");
+
+        db::backfill_sync_outbox(&conn).unwrap();
+        let mut collections: Vec<String> = {
+            let mut stmt = conn
+                .prepare("SELECT collection FROM sync_outbox ORDER BY collection")
+                .unwrap();
+            stmt.query_map([], |r| r.get::<_, String>(0))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap()
+        };
+        collections.sort();
+        assert_eq!(collections, vec!["automations", "knowledge_notes", "todos"]);
+
+        let (objects, _refs, errors) = collect_push_batch(&conn, 100).unwrap();
+        assert!(errors.is_empty());
+        assert_eq!(objects.len(), 3);
+        let note = objects
+            .iter()
+            .find(|o| o["collection"] == "knowledge_notes")
+            .expect("应包含知识库对象");
+        assert_eq!(note["payload"]["title"], "升级前知识库");
+        assert_eq!(note["payload"]["content"], "历史沉淀内容");
+        let todo = objects
+            .iter()
+            .find(|o| o["collection"] == "todos")
+            .expect("应包含待办对象");
+        assert_eq!(todo["payload"]["title"], "升级前待办");
+        assert_eq!(todo["payload"]["completed"], false);
+        let auto = objects
+            .iter()
+            .find(|o| o["collection"] == "automations")
+            .expect("应包含自动化对象");
+        assert_eq!(auto["payload"]["name"], "升级前自动化");
+        assert_eq!(auto["payload"]["intervalMinutes"], 60);
+        assert_eq!(auto["payload"]["enabled"], true);
+
+        // 幂等：重复调用不会生成重复的 outbox 行。
+        db::backfill_sync_outbox(&conn).unwrap();
+        assert_eq!(pending_outbox_count(&conn).unwrap(), 3);
+
+        // 已同步过的对象不得再次回填（防止覆盖云端更新）。
+        conn.execute("DELETE FROM sync_outbox", []).unwrap();
+        for (col, id) in [
+            ("todos", "legacy-todo"),
+            ("knowledge_notes", "legacy-note"),
+            ("automations", "legacy-auto"),
+        ] {
+            upsert_sync_revision(&conn, col, id, 7, "2026-01-03T00:00:00Z", false).unwrap();
+        }
+        db::backfill_sync_outbox(&conn).unwrap();
+        assert_eq!(pending_outbox_count(&conn).unwrap(), 0);
+        drop(conn);
+
+        // 再次启动打开数据库时同样保持幂等。
+        let conn2 = open_temp_db(&dir);
+        assert_eq!(pending_outbox_count(&conn2).unwrap(), 0);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

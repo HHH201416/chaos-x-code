@@ -1,18 +1,17 @@
-import { FileDiff, FolderTree, ListTodo, PanelRightClose, PanelRightOpen, Settings2, SquareTerminal } from "lucide-react";
+import { FileDiff, FolderTree, ListTodo, PanelRightClose, PanelRightOpen, SquareTerminal } from "lucide-react";
 import { useApp } from "../stores/useApp";
 import type { WorkbenchTab } from "../services/types";
 import { DiffViewer } from "./DiffViewer";
 import { TerminalPanel } from "./TerminalPanel";
 import { FilesPanel } from "./FilesPanel";
 import { TodosPanel } from "./TodosPanel";
-import { SettingsPanel } from "./SettingsPanel";
 
+// v0.1.13：设置已改为独立整页，不再作为右侧工作台页签。
 const TABS: { id: WorkbenchTab; label: string; short: string; title: string; icon: typeof FileDiff }[] = [
   { id: "files", label: "文件树", short: "文件", title: "文件树与只读预览", icon: FolderTree },
   { id: "diff", label: "Diff", short: "Diff", title: "Diff 审查", icon: FileDiff },
   { id: "terminal", label: "终端", short: "终端", title: "内置终端", icon: SquareTerminal },
   { id: "todos", label: "待办", short: "待办", title: "我的待办", icon: ListTodo },
-  { id: "settings", label: "设置", short: "设置", title: "设置", icon: Settings2 },
 ];
 
 export function WorkbenchPanel() {
@@ -26,7 +25,7 @@ export function WorkbenchPanel() {
   const pendingTerminal = useApp((s) => s.terminalApprovals.filter((a) => a.status === "pending").length);
   const openTodos = useApp((s) => s.todos.filter((t) => !t.completed).length);
 
-  const activeTab: WorkbenchTab = activeTabRaw === "preview" ? "files" : activeTabRaw;
+  const activeTab: WorkbenchTab = activeTabRaw === "preview" ? "files" : activeTabRaw === "settings" ? "files" : activeTabRaw;
   const badgeFor = (id: WorkbenchTab) => {
     if (id === "diff") return pendingFileApprovals || checkpointsCount;
     if (id === "terminal") return runningCommands + pendingTerminal;
@@ -93,7 +92,6 @@ export function WorkbenchPanel() {
         {activeTab === "diff" && <DiffViewer />}
         {activeTab === "terminal" && <TerminalPanel />}
         {activeTab === "todos" && <TodosPanel />}
-        {activeTab === "settings" && <SettingsPanel />}
       </div>
     </aside>
   );

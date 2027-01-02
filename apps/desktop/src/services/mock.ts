@@ -1040,7 +1040,7 @@ export const mockApi = {
     return {
       ok: true,
       baseUrl: "http://113.44.38.81:3100",
-      version: "0.1.12",
+      version: "0.1.13",
       latencyMs: 8,
       message: "预览模式：未连接真实服务器；桌面端会请求 http://113.44.38.81:3100/api/health",
     };
@@ -1232,17 +1232,17 @@ export const mockApi = {
     return 0;
   },
   async appInfo(): Promise<{ version: string; platform: string; chaosRoot: string }> {
-    return { version: "0.1.12", platform: "windows-x64", chaosRoot: "C:\\Users\\Andy\\.chaos" };
+    return { version: "0.1.13", platform: "windows-x64", chaosRoot: "C:\\Users\\Andy\\.chaos" };
   },
   async updateCheck(): Promise<UpdateInfo> {
     return {
-      currentVersion: "0.1.12",
-      latestVersion: "0.1.12",
+      currentVersion: "0.1.13",
+      latestVersion: "0.1.13",
       hasUpdate: false,
-      releaseName: "Chaos X Code v0.1.12",
-      releaseTag: "v0.1.12",
+      releaseName: "Chaos X Code v0.1.13",
+      releaseTag: "v0.1.13",
       releaseNotes: "（预览模式）应用内一键更新：检查 latest.json → 后台下载 → 校验签名与 SHA-256 → 静默安装 → 自动重启。",
-      releaseUrl: "https://github.com/HHH201416/chaos-x-code/releases/tag/v0.1.12",
+      releaseUrl: "https://github.com/HHH201416/chaos-x-code/releases/tag/v0.1.13",
       publishedAt: new Date().toISOString(),
       assets: [],
       checkedAt: new Date().toISOString(),
@@ -1250,7 +1250,7 @@ export const mockApi = {
     };
   },
   async updateDownload(): Promise<UpdateDownloadResult> {
-    return { version: "0.1.12", size: 0, verified: true };
+    return { version: "0.1.13", size: 0, verified: true };
   },
   async updateRelaunch(): Promise<void> {
     /* preview mode: no-op */

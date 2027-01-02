@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
-const VERSION = "0.1.12";
+const VERSION = "0.1.13";
 const GITHUB_OWNER_DEFAULT = "HHH201416";
 // 华为云安装包镜像（与云同步同一台服务器 /releases）。写入 latest.json 的
 // mirrors 字段，客户端更新器优先从镜像下载，失败/超时自动切换 GitHub 主线路。
@@ -196,10 +196,13 @@ async function main() {
   const updaterNotes = [
     `Chaos X Code v${VERSION}`,
     "",
-    "· 新增完全权限解除工作区沙箱：开启完全权限（Build / Goal）后，文件工具可读写工作区之外的任意绝对路径与 ../ 越界相对路径，run_command 的 cwd 可指向任意已存在目录。",
-    "· 完全权限下的工作区外写入照常生成可回滚检查点；系统提示词动态告知模型沙箱已解除。",
-    "· 安全边界保留：任意位置的 .chaos、kernel.lock.json 与不可变内核文件仍禁止写入；Mod 沙箱、内核级隐私保护、内核防篡改保护与强制保护模式继续生效。",
-    "· Ask / Plan 始终只读并强制沙箱；关闭完全权限或切换模式后立即恢复沙箱；顶栏与设置页明确显示沙箱状态。",
+    "· 云同步补全：知识库（knowledge_notes）、待办（todos）、自动化任务（automations）完整纳入 12 类全量同步，新增 / 编辑 / 完成 / 启用 / 删除均可跨设备同步并在登录后自动恢复。",
+    "· 修复升级前历史数据不自动上传：启动时幂等回填既不在 outbox 也不在 sync_revisions 的本地知识库 / 待办 / 自动化等用户数据，不重复推送、不覆盖云端已有修订。",
+    "· 修复知识库标签修改不保存：更新条目会持久化标签并随云同步上传；知识库展示上限提升到 5000 条。",
+    "· 同步范围与集合标签统一为中文「知识库 / 待办 / 自动化任务」，账号面板与设置页明确展示全部 12 类同步数据。",
+    "· 全新 WorkBuddy 风格界面：首页大字标题「Chaos X Code，我帮你」、8 大中文分类胶囊（创作文档 / 分析数据 / 代码开发 / 设计创意 / 生图生视频 / 金融服务 / 制作PPT / 深度研究）、圆角大输入卡与推荐任务，左侧栏重做为发现应用 / 新建任务 / 助理 / 专家技能·连接器 / 定时任务 / 资料库 / 发现 / 置顶 / 项目 / 今天。",
+    "· 设置改为独立整页：左侧分类导航（通用 / 外观 / 系统设置 / 模型 / 工作区 / 账号与云同步 / 数据与安全 / Mods / 关于与更新），不再挤在右侧工作台页签；新增对话字号档位、代理模式、锁屏行为、链接打开方式等本机偏好。",
+    "· 全中文界面与强制中文输出：模式名称改为问答 / 构建 / 规划 / 目标，接口与配置文案中文化；模型请求头部强制注入简体中文系统约束，任意 Provider / 模型均输出简体中文。",
   ].join("\n");
   const mirrorArg = argValue("--mirror-base", "");
   const mirrors = mirrorArg

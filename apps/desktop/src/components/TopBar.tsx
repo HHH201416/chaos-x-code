@@ -24,10 +24,10 @@ import { WorkspaceSwitcher } from "./WorkspaceSwitcher";
 import { LogoMark } from "./Logo";
 
 const MODES: { id: ChatMode; label: string; icon: typeof Wrench; hint: string }[] = [
-  { id: "ask", label: "Ask", icon: MessageCircleQuestion, hint: "Ask：只读问答，不修改文件" },
-  { id: "build", label: "Build", icon: Wrench, hint: "Build：可调用工具，写入与命令需审批" },
-  { id: "plan", label: "Plan", icon: ListTree, hint: "Plan：先输出实施计划，不直接改文件" },
-  { id: "goal", label: "Goal", icon: Target, hint: "Goal：自主多步执行，关键操作仍需审批" },
+  { id: "ask", label: "问答", icon: MessageCircleQuestion, hint: "问答：只读问答，不修改文件" },
+  { id: "build", label: "构建", icon: Wrench, hint: "构建：可调用工具，写入与命令需审批" },
+  { id: "plan", label: "规划", icon: ListTree, hint: "规划：先输出实施计划，不直接改文件" },
+  { id: "goal", label: "目标", icon: Target, hint: "目标：自主多步执行，关键操作仍需审批" },
 ];
 
 export function TopBar() {
@@ -43,6 +43,7 @@ export function TopBar() {
   const setDraft = useApp((s) => s.setDraft);
   const stopRun = useApp((s) => s.stopRun);
   const openWorkbenchTab = useApp((s) => s.openWorkbenchTab);
+  const openSettingsPage = useApp((s) => s.openSettingsPage);
   const toggleWorkbench = useApp((s) => s.toggleWorkbench);
   const workbenchCollapsed = useApp((s) => s.workbenchCollapsed);
   const updateInfo = useApp((s) => s.updateInfo);
@@ -174,7 +175,7 @@ export function TopBar() {
                     <Icon size={15} className={`mt-0.5 flex-shrink-0 ${active ? "text-[var(--accent-bright)]" : "text-[var(--text-sub)]"}`} />
                     <span className="min-w-0 flex-1">
                       <span className="block text-[12.5px] font-medium text-[var(--text-main)]">{m.label}</span>
-                      <span className="mt-0.5 block text-[11px] leading-snug text-[var(--text-faint)]">{m.hint.split("：")[1]}</span>
+                      <span className="mt-0.5 block text-[11px] leading-snug text-[var(--text-faint)]">{m.hint}</span>
                     </span>
                     {active && <Check size={14} className="mt-0.5 flex-shrink-0 text-[var(--accent-bright)]" />}
                   </button>
@@ -235,7 +236,7 @@ export function TopBar() {
         >
           <ListTree size={16} />
         </button>
-        <button type="button" className="icon-btn" title="设置" onClick={() => openWorkbenchTab("settings")}>
+        <button type="button" className="icon-btn" title="设置" onClick={() => openSettingsPage("general")}>
           <Settings2 size={17} />
         </button>
 

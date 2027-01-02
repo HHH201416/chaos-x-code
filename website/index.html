@@ -9,10 +9,10 @@
   <link rel="icon" href="favicon.ico" sizes="any" />
   <link rel="icon" type="image/png" href="assets/logo.png" />
   <link rel="apple-touch-icon" href="assets/icon-1024.png" />
-  <meta property="og:title" content="Chaos X Code v0.1.12" />
+  <meta property="og:title" content="Chaos X Code v0.1.13" />
   <meta property="og:description" content="Windows 桌面 AI 编程工作台与本地编码 Agent：Diff 审批、终端审批、检查点回滚、Rust 后端密钥托管。" />
   <meta property="og:image" content="assets/icon-1024.png" />
-  <link rel="stylesheet" href="styles.css?v=0.1.12" />
+  <link rel="stylesheet" href="styles.css?v=0.1.13" />
 </head>
 <body>
 
@@ -21,7 +21,7 @@
     <a class="brand" href="#top">
       <img src="assets/logo.svg" alt="Chaos X Code logo" />
       <span>Chaos X Code</span>
-      <span class="ver" data-release="version">v0.1.12</span>
+      <span class="ver" data-release="version">v0.1.13</span>
     </a>
     <nav class="nav-links" aria-label="主导航">
       <a href="#features">能力</a>
@@ -39,7 +39,7 @@
     <!-- Hero -->
     <section class="hero" aria-labelledby="hero-title">
       <div>
-        <span class="eyebrow"><span class="dot"></span> v0.1.12 完全权限 · 解除工作区沙箱 · Windows x64 · 本地优先</span>
+        <span class="eyebrow"><span class="dot"></span> v0.1.13 WorkBuddy 风格界面 · 独立设置整页 · 云同步补全 · Windows x64 · 本地优先</span>
         <h1 id="hero-title">把 AI 编程装进<br />你的 Windows 桌面</h1>
         <p class="lede">
           Chaos X Code 是一个<strong>桌面 AI 编程工作台 + 本地编码 Agent</strong>：选择工作区、下达指令，模型通过工具读取代码、提出修改；
@@ -72,7 +72,7 @@
         <div class="window-bar">
           <img src="assets/logo.svg" alt="" />
           <span class="title">Chaos X Code</span>
-          <span class="tag">v0.1.12 · 完全权限 · 解除工作区沙箱</span>
+          <span class="tag">v0.1.13 · WorkBuddy 风格界面 · 独立设置整页 · 云同步补全</span>
         </div>
         <div class="window-body">
           <div class="mock-col">
@@ -187,13 +187,13 @@
     <section id="download">
       <div class="section-head">
         <div class="kicker">Download</div>
-        <h2>下载 Chaos X Code <span class="mono" data-release="version" style="color:var(--accent-bright)">v0.1.12</span></h2>
+        <h2>下载 Chaos X Code <span class="mono" data-release="version" style="color:var(--accent-bright)">v0.1.13</span></h2>
         <p>Windows x64（Windows 10 1809+ / Windows 11）。安装包与绿色版二选一；开发者也可以通过 npm 一行命令获取。</p>
       </div>
       <div class="dl-grid">
         <div class="dl-card featured">
           <span class="badge">推荐 · 中文深色安装向导</span>
-          <h3>安装包 <span class="mono" style="font-size:12.5px;color:var(--text-sub)" data-release="setupName">ChaosXCode_Setup_v0.1.12.exe</span></h3>
+          <h3>安装包 <span class="mono" style="font-size:12.5px;color:var(--text-sub)" data-release="setupName">ChaosXCode_Setup_v0.1.13.exe</span></h3>
           <p class="sub">向导式安装，可选“完成后启动 Chaos X Code”与“打开 .chaos 配置目录”；支持静默安装 <code>/S</code>；卸载时可选保留 <code>.chaos</code> 数据。</p>
           <div class="size" data-release="setupSize">—</div>
           <a class="btn btn-primary" href="#" data-dl="setup">
@@ -343,6 +343,23 @@ chaos-x-code</pre>
         <h2>更新日志</h2>
       </div>
       <div>
+        <div class="log-item">
+          <div class="v">v0.1.13<small>WorkBuddy 风格界面 · 独立设置整页 · 云同步补全</small></div>
+          <div>
+            <h4>全新 WorkBuddy 风格首页与侧栏 · 独立设置整页 · 全中文界面与强制中文输出</h4>
+            <ul>
+              <li><b>WorkBuddy 风格首页</b>：无会话时主区域显示大字标题「Chaos X Code，我帮你」、8 大中文分类胶囊（创作文档 / 分析数据 / 代码开发 / 设计创意 / 生图生视频 / 金融服务 / 制作PPT / 深度研究）、圆角大输入卡（+ 上下文菜单、工作区、权限、模型、语音与蓝色发送按钮）、分类推荐任务与页脚提示；左侧栏重做为发现应用 / 新建任务 / 助理（Beta）/ 专家技能 · 连接器 / 定时任务 / 资料库 / 发现 / 置顶 / 项目 / 今天 / 用户与设置通知。</li>
+              <li><b>设置改为独立整页</b>：移除右侧工作台设置页签，改为全屏独立页面，左侧分类导航「通用 / 外观 / 系统设置 / 模型 / 工作区 / 账号与云同步 / 数据与安全 / Mods / 关于与更新」；新增对话字号 7 档调节与实时预览、链接打开方式、锁屏行为、防止休眠、开机自启、代理模式、自动安装技能、自动滚动、显示思考过程等本机偏好。</li>
+              <li><b>全中文界面与强制中文输出</b>：对话模式改为「问答 / 构建 / 规划 / 目标」，界面文案中文化；后端在每次模型请求头部注入简体中文系统约束，任意 Provider / 模型均以简体中文回答。</li>
+              <li><b>云同步补全 · 知识库 / 待办 / 自动化任务</b>：知识库（<code>knowledge_notes</code>）、待办（<code>todos</code>）、自动化任务（<code>automations</code>）与其余 9 类应用数据一起纳入 12 类云同步，新增、编辑、完成 / 取消完成、启用 / 停用、删除均通过 SQLite 触发器进入离线队列，登录后自动上传并在其他设备 / 删除 <code>.chaos</code> 后自动恢复。</li>
+              <li><b>修复升级前历史数据不自动上传</b>：v0.1.9 新增三类同步触发器时未回填此前已存在的数据。v0.1.13 在启动打开数据库时幂等回填：仅把既不在 <code>sync_outbox</code> 也不在 <code>sync_revisions</code> 中的本地行加入同步队列，重复启动不会重复推送，不覆盖云端已有修订，<code>settings</code> / <code>providers</code> 默认种子不参与回填。</li>
+              <li><b>修复知识库标签修改不保存</b>：更新已有知识条目时现在会一并保存标签（去空白、去重、最多 20 个、单个最长 32 字符），标签变更会随同步上传到其他设备。</li>
+              <li><b>知识库展示上限提升</b>：列表查询上限由 500 条提升到 5000 条，云端拉回的大批量知识条目可完整展示；账号与云同步面板、设置页与资源中心的同步范围文案统一改为中文并明确列出「知识库 / 待办 / 自动化任务」。</li>
+              <li><b>验证</b>：新增 <code>legacy_local_rows_are_backfilled_into_outbox</code>（回填内容、幂等、不覆盖云端修订）与 <code>knowledge_tags_are_trimmed_and_deduped</code> 测试；Rust 库测试 39 项全部通过，前端 <code>tsc --noEmit</code> 0 错误，服务端接口测试 11 项通过。</li>
+              <li><b>发布配置</b>：更新清单 <code>latest.json</code>、安装包、绿色版 zip、官网与 CLI 发布配置同步升级至 v0.1.13；服务端已升级至 0.1.13 并同步上传安装包镜像。</li>
+            </ul>
+          </div>
+        </div>
         <div class="log-item">
           <div class="v">v0.1.12<small>完全权限 · 解除工作区沙箱</small></div>
           <div>
@@ -549,6 +566,6 @@ chaos-x-code</pre>
 </footer>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<script src="download.js?v=0.1.12"></script>
+<script src="download.js?v=0.1.13"></script>
 </body>
 </html>
